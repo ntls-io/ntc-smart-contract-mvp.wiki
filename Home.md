@@ -116,6 +116,7 @@ The NoOp application call uses a conditional statement to check which action the
 4. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
 5. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
 6. `op_claim_fees` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract.
+7. `create_contributor_token` This method can only be called by the smart contract creator, and it is to create the contributor token to be issued to users who have contributed data. 
 
 Note that all other undefined requests are rejected.
 
@@ -123,24 +124,25 @@ Before going through these 6 methods, first, let’s define the subroutines (inn
 
 ## 3. Subroutines
 
-This sections explains the 13 subroutines that appear in the smart contract code
-1. This subroutine performs standard checks on the transaction.
+This sections explains the 13 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 7 methods defined above. However, some functions are seen as helper functions to the 7 methods outlined above. There are 6 helper functions and 7 method functions. The 6 helper functions are detailed first followed by the 7 method functions.
+#### 
+1. This helper subroutine performs standard checks on the transaction.
    ```python
    @Subroutine(TealType.none)
     def defaultTransactionChecks(txnId: Expr)
    ```
    
-2. This subroutine sends payment to a specificed wallet address.
+2. This helper subroutine sends payment to a specificed wallet address.
    ```python
    @Subroutine(TealType.none)
     def inner_sendPayment(receiver: Expr, amount: Expr)
    ```
-3. This subroutine creates an an Algorand Standard Asset (ASA) which represents a Digital Right Token. 
+3. This helper subroutine creates an an Algorand Standard Asset (ASA) which represents a Digital Right Token. 
     ```python
     @Subroutine(TealType.uint64)
     def inner_asset_create_txn(name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, note: Expr
    ```
-4. This subroutine transfers an asset from a the smart contract application to specified wallet address.
+4. This helper subroutine transfers an asset from a the smart contract application to specified wallet address.
    ```python
    @Subroutine(TealType.none)
     def inner_asset_transfer_txn(
@@ -148,54 +150,55 @@ This sections explains the 13 subroutines that appear in the smart contract code
         asset_amount: Expr,
         asset_receiver: Expr)
    ```
-5. This subroutine updates the hash of the data pool stored in the global variable `global_data_package_hash`.
-   ```python
-   @Subroutine(TealType.none)
-    def update_data_package()
-   ```
-6. This subroutine starts the creation of a DRT. 
-   ```python
-   @Subroutine(TealType.none)
-    def create_drt()
-   ```
-7. This subroutine creates the contributor token for this application.
-   ```python
-   @Subroutine(TealType.none)
-    def create_contributor_token()
-   ```
-8. This subroutine starts the method for adding a new data pool contributor.
-   ```python
-   @Subroutine(TealType.none)
-    def add_new_contributor(added_account: Expr, asset_id: Expr)
-   ```
-9. This subroutine updates the price of a DRT that is stored in the global variables.  
-   ```python
-   @Subroutine(TealType.none)
-    def update_drt_price()
-   ```
-10. This subroutine starts the method for a data contributor to claim their royalty fees.
-    ```python
-    @Subroutine(TealType.none)
-    def claim_royalty(account: Expr, asset_id: Expr)
-    ```
-11. This subroutine starts the method for a user wanting to purchase a DRT.
-    ```python
-    @Subroutine(TealType.none)
-    def buy_drt()
-    ```
-12. This subroutine computes the global variable used in the calculation of the a data contributors royalty fee. 
+5. This helper subroutine computes the global variable used in the calculation of the a data contributors royalty fee. 
     ```python
     @Subroutine(TealType.uint64)
     def compute_global_drt_payment_row_average(g_n__1: Expr, l_n: Expr, v_n: Expr)
     ```
-13. This subroutine computes the royalty fee of a data contributor.
+6. This helper subroutine computes the royalty fee of a data contributor.
     ```python
     @Subroutine(TealType.uint64)
     def compute_royalty_fee(acc: Expr)
     ```
+7. This method subroutine updates the hash of the data pool stored in the global variable `global_data_package_hash`.
+   ```python
+   @Subroutine(TealType.none)
+    def update_data_package()
+   ```
+8. This method subroutine starts the creation of a DRT. 
+   ```python
+   @Subroutine(TealType.none)
+    def create_drt()
+   ```
+9. This method subroutine creates the contributor token for this application.
+   ```python
+   @Subroutine(TealType.none)
+    def create_contributor_token()
+   ```
+10. This method subroutine starts the method for adding a new data pool contributor.
+   ```python
+   @Subroutine(TealType.none)
+    def add_new_contributor(added_account: Expr, asset_id: Expr)
+   ```
+11. This method subroutine updates the price of a DRT that is stored in the global variables.  
+   ```python
+   @Subroutine(TealType.none)
+    def update_drt_price()
+   ```
+12. This method subroutine starts the method for a data contributor to claim their royalty fees.
+    ```python
+    @Subroutine(TealType.none)
+    def claim_royalty(account: Expr, asset_id: Expr)
+    ```
+13. This method subroutine starts the method for a user wanting to purchase a DRT.
+    ```python
+    @Subroutine(TealType.none)
+    def buy_drt()
+    ```
+
 ### 3.1 defaultTransactionChecks
-This subroutine is used to perform some default checks on the
-incoming transactions. For a given transaction, it verifies that the `rekeyTo`, `closeRemainderTo`, and the `assetCloseTo` attributes are set equal to the zero address.
+This helper subroutine is used to perform some default checks on the incoming transactions. 
+For a given transaction, it verifies that the `rekeyTo`, `closeRemainderTo`, and the `assetCloseTo` attributes are set equal to the zero address.
 ```python
  @Subroutine(TealType.none)
     def defaultTransactionChecks(txnId: Expr):
@@ -237,7 +240,7 @@ Check also the description of the subroutine in the code.
         ])
 ```
 ### 3.3 inner_asset_create_txn
-This subroutine is used during the creation of a DRT to submit, via an inner transaction, a newly configured DRT in the form of an ASA. This function returns the created ASAs ID. 
+This subroutine is used during the creation of a DRT to submit, via an inner transaction, a newly configured DRT in the form of an ASA. This function returns the created ASAs ID. It is important to note that DRTs are whole and have zero decimals.
 ```python
 @Subroutine(TealType.uint64)
     def inner_asset_create_txn(name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, note: Expr):
@@ -262,4 +265,70 @@ This subroutine is used during the creation of a DRT to submit, via an inner tra
             InnerTxnBuilder.Submit(), #finalise   
             Return (InnerTxn.created_asset_id()) #return asset id
         )
+```
+### 3.4 inner_asset_transfer_txn
+This subroutine is used during the method of purchasing a DRT to transfer the DRT being sold from on the smart contract to the buyers account using an inner transaction.
+```python
+ @Subroutine(TealType.none)
+    def inner_asset_transfer_txn(
+        asset_id: Expr,
+        asset_amount: Expr,
+        asset_receiver: Expr):
+  
+        return Seq([
+            InnerTxnBuilder.Begin(),
+            InnerTxnBuilder.SetFields({
+                TxnField.type_enum: TxnType.AssetTransfer,
+                TxnField.xfer_asset: asset_id,
+                TxnField.asset_amount: asset_amount,
+                TxnField.asset_receiver: asset_receiver,
+                }),
+            InnerTxnBuilder.Submit()
+        ])
+```
+### 3.5 compute_global_drt_payment_row_average
+This helper subroutine computes the new average price of a row of data after more data has been contributed to the pool.
+It essentially takes its current value stored in the global varible and adds it to the the incoming funds / incoming rows of data added.
+```python
+@Subroutine(TealType.uint64)
+    def compute_global_drt_payment_row_average(g_n__1: Expr, l_n: Expr, v_n: Expr):
+        return Seq(
+            Assert(
+                g_n__1 == App.globalGet(global_drt_payment_row_average), 
+            ),
+            
+            Return (Div(v_n,l_n) + g_n__1)
+        )
+```
+### 3.6 compute_royalty_fee
+
+```python
+```
+### 3.7
+
+```python
+```
+### 3.8
+
+```python
+```
+### 3.9
+
+```python
+```
+### 3.10
+
+```python
+```
+### 3.11
+
+```python
+```
+### 3.12
+
+```python
+```
+### 3.13
+
+```python
 ```
