@@ -193,10 +193,10 @@ This sections explains the 13 subroutines that appear in the smart contract code
     @Subroutine(TealType.uint64)
     def compute_royalty_fee(acc: Expr)
     ```
-### 3.1.1 defaultTransactionChecks
+### 3.1 defaultTransactionChecks
 This subroutine is used to perform some default checks on the
 incoming transactions. For a given transaction, it verifies that the `rekeyTo`, `closeRemainderTo`, and the `assetCloseTo` attributes are set equal to the zero address.
-```
+```python
  @Subroutine(TealType.none)
     def defaultTransactionChecks(txnId: Expr):
         
@@ -213,4 +213,53 @@ incoming transactions. For a given transaction, it verifies that the `rekeyTo`, 
                 Assert(Gtxn[txnId].close_remainder_to() == Global.zero_address()),
                 Assert(Gtxn[txnId].asset_close_to() == Global.zero_address())
         ])
+```
+### 3.2 inner_sendPayment
+This subroutine can be used to pay a wallet by submitting an inner transaction (transaction made from within the smart contract). 
+Check also the description of the subroutine in the code.
+```python
+ @Subroutine(TealType.none)
+    def inner_sendPayment(receiver: Expr, amount: Expr):
+    # """
+    # This subroutine can be used to send payments from the smart
+    # contract to other accounts using inner transactions
+    # :param Addr receiver : The receiver of the payment
+    # :param Int amount    : Amount to send in microalgos
+    # """
+        return Seq([
+            InnerTxnBuilder.Begin(),
+            InnerTxnBuilder.SetFields({
+                TxnField.type_enum: TxnType.Payment,
+                TxnField.amount: amount,
+                TxnField.receiver: receiver,
+            }),
+            InnerTxnBuilder.Submit(),
+        ])
+```
+### 3.3 inner_asset_create_txn
+This subroutine is used during the creation of a DRT to submit, via an inner transaction, a newly configured DRT in the form of an ASA. This function returns the created ASAs ID. 
+```python
+@Subroutine(TealType.uint64)
+    def inner_asset_create_txn(name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, note: Expr):
+        #convert to pyteal uint64
+        btoi_amount = Btoi(amount)
+
+        return Seq(      
+            InnerTxnBuilder.Begin(),
+            InnerTxnBuilder.SetFields( #python dictionariy
+                {
+                    TxnField.type_enum: TxnType.AssetConfig, #transaction type
+                    TxnField.config_asset_total: btoi_amount,
+                    TxnField.config_asset_decimals: Int(0),
+                    TxnField.config_asset_unit_name: unit_name,
+                    TxnField.config_asset_name: name,
+                    TxnField.config_asset_url: asset_url,
+                    TxnField.config_asset_manager: Global.current_application_address(),
+                    TxnField.config_asset_reserve: Global.current_application_address(),
+                    TxnField.note: note,
+                }
+            ),
+            InnerTxnBuilder.Submit(), #finalise   
+            Return (InnerTxn.created_asset_id()) #return asset id
+        )
 ```
