@@ -1,4 +1,5 @@
-# Background
+# Smart Contract Technicals
+## Background
 **NOTE:** For the mvp, all users interacting with the vault frontend will be required to sign up and generate a nautilus wallet. 
 
 This document provides technical documentation on the smart contract used for the NTC MVP. 
@@ -13,7 +14,7 @@ Note on terminology:
 * Combined data pool: A type of data pool that comprises a group of data pools, each with datasets originating from a different user
 * Data entity: A constituent data pool that is part of a combined data pool
 
-# Smart Contract Creation (approval program)
+## Smart Contract Creation (approval program)
 The smart contract consists of an approval program and a clearance program. The latter simply approves all requests, therefore let’s just focus on the former. 
 We assume that the user who uploaded a dataset and created a data pool is the user who signed and deployed the smart contract. 
 
@@ -43,5 +44,79 @@ def approval():
     op_buy_drt = Bytes("buy_drt")                                       # Method call
     op_claim_fees = Bytes("claim_fees")                                 # Method call
 ```
+
+From the defined list of constants above, we develop the stateful smart contract using the approval `program.events` function.
+```python
+# Check the transaction type and execute the corresponding code
+# 1. If smart contract does not exist it will trigger the initialisation sequence contained in the "init" variable.
+# 2. An Optin transaction is simply approved.
+# 3. If the transaction type is a NoOp transaction, i.e. an Application Call, then it checks the first argument of the call which must be equal to one of the method call variables
+# "op_create_drt", "op_update_data_package", "op_contributor_token", "op_new_contributor", "op_update_drt_price", "op_update_drt_price", 
+# "op_buy_drt", "op_claim_fees".
+    return program.event(
+        init=Seq( 
+            [
+                # Store nautilus company wallet address 
+                App.globalPut(global_company_wallet_address, Txn.accounts[1]), 
+                # Initialise global variables
+                App.globalPut(global_drt_counter, Int(0)),
+                App.globalPut(global_drt_payment_row_average, Int(0)),
+                App.globalPut(global_dataset_total_rows, Int(0)), 
+                App.globalPut(global_total_fees, Int(0)),
+                App.globalPut(global_data_package_hash, Bytes("")),
+                # Then approve.
+                Approve(), 
+            ]
+        ),
+        opt_in=Seq( 
+            Approve(),
+        ),
+        no_op=Seq(
+        # Condition expression
+            Cond( 
+                [
+                    Txn.application_args[0] == op_create_drt,
+                    create_drt(),
+                ],
+                [
+                    Txn.application_args[0] == op_update_data_package,
+                    update_data_package(),
+                ],
+                [
+                    Txn.application_args[0] == op_contributor_token,
+                    create_contributor_token(),
+                ],
+                [
+                    Txn.application_args[0] == op_new_contributor,
+                    add_new_contributor(Txn.accounts[1], Txn.assets[0]),
+                ],
+                [
+                    Txn.application_args[0] == op_update_drt_price,
+                    update_drt_price(),
+                ],
+                 [
+                    Txn.application_args[0] == op_buy_drt,
+                    buy_drt(),
+                ],
+                 [
+                    Txn.application_args[0] == op_claim_fees,
+                    claim_royalty(Txn.sender(), Txn.assets[0]),
+                ],
+            ),
+            Reject(),
+        ),
+    )
+```
+The initialise sequence takes in the nautilus account provided in the accounts array of the transaction and stores it in the global variable. It then initialises all the other global variables specified in the sequence of the "init" variable. All these variables are stored in the global state of the smart contract ( 2 Byte slices and 4 integers). 
+
+The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package", "op_contributor_token", "op_new_contributor", "op_update_drt_price", "op_update_drt_price", "op_buy_drt", "op_claim_fees". 
+1. `op_create_drt` Can only be called by the smart contract creator, i.e. the data pool creator, and it is used to create a DRT.
+2. `op_update_data_package` Can only be called by the smart contract creator and it is used to updated the hash of the data pool. 
+3. `op_new_contributor` Can only be called by the smart contract creator, and this method adds a new contributor to the data pool. 
+4. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
+5. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
+6. `op_claim_fees` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract.
+
+ 
 
 
