@@ -1,5 +1,5 @@
 # Smart Contract Technicals
-## Background
+## 1. Background
 **NOTE:** For the mvp, all users interacting with the vault frontend will be required to sign up and generate a nautilus wallet. 
 
 This document provides technical documentation on the smart contract used for the NTC MVP. 
@@ -14,7 +14,7 @@ Note on terminology:
 * Combined data pool: A type of data pool that comprises a group of data pools, each with datasets originating from a different user
 * Data entity: A constituent data pool that is part of a combined data pool
 
-## Smart Contract Creation (approval program)
+## 2. Smart Contract Creation (approval program)
 The smart contract consists of an approval program and a clearance program. The latter simply approves all requests, therefore let’s just focus on the former. 
 We assume that the user who uploaded a dataset and created a data pool is the user who signed and deployed the smart contract. 
 
@@ -117,6 +117,100 @@ The NoOp application call uses a conditional statement to check which action the
 5. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
 6. `op_claim_fees` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract.
 
- 
+Note that all other undefined requests are rejected.
 
+Before going through these 6 methods, first, let’s define the subroutines (inner functions) of the smart contract.
 
+## 3. Subroutines
+
+This sections explains the 13 subroutines that appear in the smart contract code
+1. This subroutine performs standard checks on the transaction.
+   ```python
+   @Subroutine(TealType.none)
+    def defaultTransactionChecks(txnId: Expr)
+   ```
+   
+2. This subroutine sends payment to a specificed wallet address.
+   ```python
+   @Subroutine(TealType.none)
+    def inner_sendPayment(receiver: Expr, amount: Expr)
+   ```
+3. This subroutine creates an an Algorand Standard Asset (ASA) which represents a Digital Right Token. 
+    ```python
+    @Subroutine(TealType.uint64)
+    def inner_asset_create_txn(name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, note: Expr
+   ```
+4. This subroutine transfers an asset from a the smart contract application to specified wallet address.
+   ```python
+   @Subroutine(TealType.none)
+    def inner_asset_transfer_txn(
+        asset_id: Expr,
+        asset_amount: Expr,
+        asset_receiver: Expr)
+   ```
+5. This subroutine updates the hash of the data pool stored in the global variable `global_data_package_hash`.
+   ```python
+   @Subroutine(TealType.none)
+    def update_data_package()
+   ```
+6. This subroutine starts the creation of a DRT. 
+   ```python
+   @Subroutine(TealType.none)
+    def create_drt()
+   ```
+7. This subroutine creates the contributor token for this application.
+   ```python
+   @Subroutine(TealType.none)
+    def create_contributor_token()
+   ```
+8. This subroutine starts the method for adding a new data pool contributor.
+   ```python
+   @Subroutine(TealType.none)
+    def add_new_contributor(added_account: Expr, asset_id: Expr)
+   ```
+9. This subroutine updates the price of a DRT that is stored in the global variables.  
+   ```python
+   @Subroutine(TealType.none)
+    def update_drt_price()
+   ```
+10. This subroutine starts the method for a data contributor to claim their royalty fees.
+    ```python
+    @Subroutine(TealType.none)
+    def claim_royalty(account: Expr, asset_id: Expr)
+    ```
+11. This subroutine starts the method for a user wanting to purchase a DRT.
+    ```python
+    @Subroutine(TealType.none)
+    def buy_drt()
+    ```
+12. This subroutine computes the global variable used in the calculation of the a data contributors royalty fee. 
+    ```python
+    @Subroutine(TealType.uint64)
+    def compute_global_drt_payment_row_average(g_n__1: Expr, l_n: Expr, v_n: Expr)
+    ```
+13. This subroutine computes the royalty fee of a data contributor.
+    ```python
+    @Subroutine(TealType.uint64)
+    def compute_royalty_fee(acc: Expr)
+    ```
+### 3.1.1 defaultTransactionChecks
+This subroutine is used to perform some default checks on the
+incoming transactions. For a given transaction, it verifies that the `rekeyTo`, `closeRemainderTo`, and the `assetCloseTo` attributes are set equal to the zero address.
+```
+ @Subroutine(TealType.none)
+    def defaultTransactionChecks(txnId: Expr):
+        
+    # This subroutine is used to perform some default checks on the
+    # incoming transactions.
+    # For a given index of the transaction to check, it verifies that
+    # the rekeyTo, closeRemainderTo, and the assetCloseTo attributes
+    # are set equal to the zero address
+    # :param Int txnId : Index of the transaction
+    
+        return Seq([
+                Assert(txnId < Global.group_size()),
+                Assert(Gtxn[txnId].rekey_to() == Global.zero_address()),
+                Assert(Gtxn[txnId].close_remainder_to() == Global.zero_address()),
+                Assert(Gtxn[txnId].asset_close_to() == Global.zero_address())
+        ])
+```
