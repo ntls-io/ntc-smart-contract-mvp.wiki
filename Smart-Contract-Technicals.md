@@ -18,7 +18,7 @@ The smart contract consists of an approval program and a clearance program. The 
 We assume that the user who uploaded a dataset and created a data pool is the user who signed and deployed the smart contract. 
 
 Lets start by defining the constants used in the smart contract app development.
-`
+```python
 def approval():
     # Stored global variables
     global_data_package_hash = Bytes("data_package_hash")               # The hash of the data pool
@@ -42,5 +42,5 @@ def approval():
     op_update_drt_price = Bytes("update_drt_price")                     # Method call
     op_buy_drt = Bytes("buy_drt")                                       # Method call
     op_claim_fees = Bytes("claim_fees")                                 # Method call
-   
-`
+```
+
