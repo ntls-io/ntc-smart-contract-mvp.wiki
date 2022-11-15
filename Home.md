@@ -327,9 +327,33 @@ Note: after the data contributor has claimed their fees, their local `local_g_dr
             Return (l_size*(g_average - l_average))
         )
 ```
-### 3.7
+### 3.7 update_data_package
+
 
 ```python
+@Subroutine(TealType.none)
+    def update_data_package():
+        return Seq(
+            #basic sanity checks
+            defaultTransactionChecks(Int(0)),
+            program.check_self(
+                group_size=Int(1), #require the fee of this input transaction to cover the fee of the inner tranaction
+                group_index=Int(0),
+            ),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    #ensure the transaction sender is the nautilus wallet address
+                    Txn.sender() == Global.creator_address(),
+                    #ensure there is atleast 2 arguments
+                    Txn.application_args.length() == Int(2), 
+                )
+            ),
+            #update data package to new hash
+            App.globalPut(global_data_package_hash, Txn.application_args[1]),
+
+            Approve(),
+        )
 ```
 ### 3.8
 
