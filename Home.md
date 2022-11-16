@@ -631,7 +631,66 @@ Finally, the `inner_asset_transfer_txn` function is triggered to transfer the pu
         )
 
 ```
-### 3.13
+### 3.13 Claim Fees Method
+This method is triggers the `buy_drt` subroutine when smart contract creator adds the "buy_drt" instruction to the first argument of the application call.  
+This method requires the buyer of the DRT to have opted into the asset they want to purchase.
+Calling this method makes use of [atomic transfers](https://developer.algorand.org/docs/get-details/atomic_transfers/#:~:text=On%20Algorand%2C%20atomic%20transfers%20are,are%20implemented%20on%20other%20blockchains.) in algorand through a single group transaction containing the following 2 transactions:
+1. The first one is a NoOp application call with 3 arguments: the “buy_drt” argument, the amount of the DRT to buy, and the asset id of the DRT.
+2. The second transaction is a payment (that pays the full price of the DRT). The receiver is the contract itself.
+
+The function performs a serious of checks to ensure a DRT is correctly bought:
+* default transaction checks for both transactions
+* check there are two transactions in a single group transaction
+* checks the second transaction is a payment transaction
+* ensures that the DRT exists by looking up the DRT asset ID in the global variables
+* checks the correct amount is paid by multiplying the exchange rate by the amount of DRTs bought
+* checks the payment transaction receiver is the smart contract
+* check the user has opted into the DRT they want to purchase
+* check there is enough supply of the DRT being purchased
+* check that the sender of the first transaction is the same sender of the second transaction
+
+Following this, the function computes the new global `global_drt_payment_row_average` and stores it. It also updates the current value of fees stored in the global variable `global_total_fees`. 
+Finally, the `inner_asset_transfer_txn` function is triggered to transfer the purchased DRT(s) to the transaction sender.
+
 
 ```python
+@Subroutine(TealType.none)
+    def claim_royalty(account: Expr, asset_id: Expr):
+        accountAssetBalance = AssetHolding.balance(account, asset_id)
+        royalty_fee = compute_royalty_fee(account)
+        fees_change = ScratchVar()
+        return Seq(
+            accountAssetBalance,
+            #basic santiy checks
+            defaultTransactionChecks(Int(0)),
+            program.check_self(
+                group_size=Int(1), #ensure 1 transaction
+                group_index=Int(0),
+            ),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    #check the passed asset is the equal to the globally stored one
+                    App.globalGet(global_contributor_asset_id) == asset_id,
+                    #check that the recevier of the token has opted in and has a balance of 1 contributor token
+                    accountAssetBalance.hasValue(),
+                    #ensure the correct amount of arguments
+                    Txn.application_args.length() == Int(1), 
+                    #check added_account has opted into smart contract
+                    App.optedIn(account, Global.current_application_id()),
+                    #ensure royalty fee is greater than zero account
+                    royalty_fee > Int(0),
+                    App.globalGet(global_total_fees) >= royalty_fee,
+                )
+            ),
+            fees_change.store(royalty_fee),
+            #transfer the amount
+            inner_sendPayment(Txn.sender(), royalty_fee),
+            #reset the local variable ( as if the user has rejoined the pool )
+            App.localPut(account,local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),          
+            #minus fee payout from total fees collected
+            App.globalPut(global_total_fees, (App.globalGet(global_total_fees) - fees_change.load())),
+            #Approve
+            Approve(),
+        )
 ```
