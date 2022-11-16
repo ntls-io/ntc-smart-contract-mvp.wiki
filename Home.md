@@ -1,4 +1,4 @@
-# Smart Contract Technicals
+# Smart Contract Technical Information
 ## 1. Background
 **NOTE:** For the mvp, all users interacting with the vault frontend will be required to sign up and generate a nautilus wallet. 
 
