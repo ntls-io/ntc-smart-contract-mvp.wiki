@@ -335,7 +335,7 @@ Note: after the data contributor has claimed their fees, their local `local_g_dr
             Return (l_size*(g_average - l_average))
         )
 ```
-## 3.2 Methods
+## 3.2 Subroutine Methods
 ### 3.2.1 Update Data Package Hash Method
 This method makes use of the subroutine `update_data_package` to update the current hash of the data pool stored in the `global_data_package_hash` variable with the new incoming has provided in the arguments of the transaction. This subroutine ensures the default transaction checks contained in the `defaultTransactionChecks` function and that the sender of the transaction is the smart contract creator, and that there is the correct amount of arguments presented in the transaction.
 ```python
