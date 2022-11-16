@@ -632,8 +632,9 @@ Finally, the `inner_asset_transfer_txn` function is triggered to transfer the pu
 
 ```
 ### 3.13 Claim Fees Method
-This method is triggers the `buy_drt` subroutine when smart contract creator adds the "buy_drt" instruction to the first argument of the application call.  
-This method requires the buyer of the DRT to have opted into the asset they want to purchase.
+This method is triggers the `claim_royalty` subroutine when smart contract creator adds the "claim_fees" instruction to the first argument of the application call.  
+This method requires the that a user has be successfully added as a data contributor. 
+
 Calling this method makes use of [atomic transfers](https://developer.algorand.org/docs/get-details/atomic_transfers/#:~:text=On%20Algorand%2C%20atomic%20transfers%20are,are%20implemented%20on%20other%20blockchains.) in algorand through a single group transaction containing the following 2 transactions:
 1. The first one is a NoOp application call with 3 arguments: the “buy_drt” argument, the amount of the DRT to buy, and the asset id of the DRT.
 2. The second transaction is a payment (that pays the full price of the DRT). The receiver is the contract itself.
