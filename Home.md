@@ -406,7 +406,8 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
         )
 ```
 ### 3.2.3 Create Contributor Token Method
-This method is triggers the `create_contributor_token` subroutine when smart contract creator adds the "contributor_token" instruction to the first argument of the application call. The purpose of the contributor token is to keep track of who has contributed to the data pool for when a data contributor wants to claim fees. 
+This method is triggers the `create_contributor_token` subroutine when smart contract creator adds the "contributor_token" instruction to the first argument of the application call. 
+The purpose of the contributor token is to keep track of who has contributed to the data pool for when a data contributor wants to claim fees. 
 The function performs a serious of checks to ensure the correct creation of the contributor token. 
 * default transaction checks
 * ensures that the only the smart contract creator can call this function
@@ -440,6 +441,7 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
 ```
 ### 3.2.4 Add New Contributor Method
 This method is triggers the `add_new_contributor` subroutine when smart contract creator adds the "add_contributor" instruction to the first argument of the application call.
+
 For a new contributor to be successfully added, **the contributor is required to opt in to the application and into the contributor token before the smart contract creator can call this function to add them**.
 
 Therefore, this function performs a serious of checks to ensure a contributor is correctly added.
@@ -450,7 +452,11 @@ Therefore, this function performs a serious of checks to ensure a contributor is
 * there is no pending royalty fee owed to the new contributor - this is to account for existing contributors wanting to add more data
 * the new data hash from the additional data provided by the contributor is not empty and is not the same as the current globally stored hash
 
-During the setup of a smart contract, it is important to ensure that the creator of the smart contract has been added as a data contributor before 
+During the setup of a smart contract, it is important to ensure that the creator of the smart contract has been added as a data contributor before any others have been added. An if statement and a boolean stored in the local variables of the smart contract creator is used to check that the contributor has not contributed yet and adds the smart contract creator as a contributor. If the smart contract creator has already contributed then the following happens:
+1. the current global `global_drt_payment_row_average` variable is stored in the local account variable of the contributor
+2. the length of rows contributed to the data pool is stored in the local account of the contributor. If the contributor has already added data and there is no royalty fee to claim ,i.e. a DRT has not been purchased since they were first added, then the new length of rows of data is added to the existing length. 
+3. the counter to keep track of the no. of times a data contributor has contributed is updated in their local account variables
+4. the total length of the data pool rows is updated to include the new length of data rows added. 
  
 ```python
  @Subroutine(TealType.none)
@@ -512,13 +518,118 @@ During the setup of a smart contract, it is important to ensure that the creator
                 ),
         )
 ```
-### 3.11
+### 3.11 Update DRT Price Method
+This method is triggers the `update_drt_price` subroutine when smart contract creator adds the "update_drt_price" instruction to the first argument of the application call.  
+Note: 3000000 microAlgos == 3 Algos. 
+
+The function performs a serious of checks to ensure a DRT exchange price is correctly updated:
+* default transaction checks
+* ensures that the only the smart contract creator can call this function
+* the DRT exists by looking up the DRT asset ID in the global variables. 
+
+Following this, the function updates the price of the specified DRT.
+
+
+The DRT is stored in the global variables with the following format:
+```json
+{
+ "<Asset_ID>":"3000000"
+}
+``` 
 
 ```python
+@Subroutine(TealType.none)
+    def update_drt_price():
+        drt_exist = App.globalGetEx(Int(0), itoa(Txn.assets[0])) #Int(0) represnets the smart contract address
+        btoi_rate = Btoi(Txn.application_args[1])
+        return Seq(
+            drt_exist,
+            #basic sanity checks
+            defaultTransactionChecks(Int(0)),
+            program.check_self(
+                group_size=Int(1), #require the fee of this input transaction to cover the fee of the inner tranaction
+                group_index=Int(0),
+            ),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    #ensure the transaction sender is the nautilus wallet address
+                    Txn.sender() == Global.creator_address(),
+                    #ensure that this drt exists
+                    drt_exist.hasValue(),
+                )
+            ),
+            #update data package to new hash
+            App.globalPut(itoa(Txn.assets[0]),btoi_rate),
+
+            Approve(),
+        )
 ```
-### 3.12
+### 3.12 Buy DRT Method
+This method is triggers the `buy_drt` subroutine when smart contract creator adds the "buy_drt" instruction to the first argument of the application call.  
+This method requires the buyer of the DRT to have opted into the asset they want to purchase.
+Calling this method makes use of [atomic transfers](https://developer.algorand.org/docs/get-details/atomic_transfers/#:~:text=On%20Algorand%2C%20atomic%20transfers%20are,are%20implemented%20on%20other%20blockchains.) in algorand through a single group transaction containing the following 2 transactions:
+1. The first one is a NoOp application call with 3 arguments: the “buy_drt” argument, the amount of the DRT to buy, and the asset id of the DRT.
+2. The second transaction is a payment (that pays the full price of the DRT). The receiver is the contract itself.
+
+The function performs a serious of checks to ensure a DRT is correctly bought:
+* default transaction checks for both transactions
+* check there are two transactions in a single group transaction
+* checks the second transaction is a payment transaction
+* ensures that the DRT exists by looking up the DRT asset ID in the global variables
+* checks the correct amount is paid by multiplying the exchange rate by the amount of DRTs bought
+* checks the payment transaction receiver is the smart contract
+* check the user has opted into the DRT they want to purchase
+* check there is enough supply of the DRT being purchased
+* check that the sender of the first transaction is the same sender of the second transaction
+
+Following this, the function computes the new global `global_drt_payment_row_average` and stores it. It also updates the current value of fees stored in the global variable `global_total_fees`. 
+Finally, the `inner_asset_transfer_txn` function is triggered to transfer the purchased DRT(s) to the transaction sender.
 
 ```python
+@Subroutine(TealType.none)
+    def buy_drt():
+        assetToBuy = Gtxn[0].assets[0]
+        paymentAmount = Gtxn[1].amount()
+        assetExchangeRate = App.globalGet(itoa(assetToBuy))
+        drt_exist = App.globalGetEx(Int(0), itoa(assetToBuy))
+        buyerOptIn = AssetHolding.balance(Gtxn[0].sender(), assetToBuy)
+        assetSupply = AssetHolding.balance(Global.current_application_address(), assetToBuy)
+        g_n = compute_global_drt_payment_row_average(App.globalGet(global_drt_payment_row_average), App.globalGet(global_dataset_total_rows) , paymentAmount)
+        return Seq(
+            defaultTransactionChecks(Int(0)),  # Perform default transaction checks
+            defaultTransactionChecks(Int(1)), # Perform default transaction checks
+            drt_exist,
+            buyerOptIn,
+            assetSupply,
+            #basic sanity checks
+            program.check_self(
+                group_size=Int(2), #ensure 2 transaction
+                group_index=Int(0),
+            ),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    Gtxn[1].type_enum() == TxnType.Payment,
+                    drt_exist.hasValue(), # Check drt exists
+                    paymentAmount == (assetExchangeRate*Btoi(Gtxn[0].application_args[1])), # Check amount to be paid is correct (exchange rate * how many)
+                    Global.current_application_address() == Gtxn[1].receiver(), # check the reciever of the payment (2nd transaction) is the app
+                    buyerOptIn.hasValue(), #ensure the user has opted in to asset
+                    assetSupply.value() >= Btoi(Gtxn[0].application_args[1]), #ensure there is enough supply
+                    Gtxn[0].application_args.length() == Int(2),   #ensure there is atleast 2 arguments
+                    Gtxn[0].sender() == Gtxn[1].sender(),
+                    #g_n > Int(0), #g_n greater than 0
+                )
+            ),
+            #store it 
+            App.globalPut(global_drt_payment_row_average, g_n),
+            App.globalPut(global_total_fees, (paymentAmount + App.globalGet(global_total_fees))),
+             # if the above checks out, transfer asset
+            inner_asset_transfer_txn(assetToBuy, Btoi(Gtxn[0].application_args[1]), Gtxn[0].sender()),
+            
+            Approve(),
+        )
+
 ```
 ### 3.13
 
