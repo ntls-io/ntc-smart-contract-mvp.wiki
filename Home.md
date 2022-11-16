@@ -440,7 +440,9 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
 ```
 ### 3.2.4 Add New Contributor Method
 This method is triggers the `add_new_contributor` subroutine when smart contract creator adds the "add_contributor" instruction to the first argument of the application call.
-The function performs a serious of checks to ensure a contributor is correctly added. 
+For a new contributor to be successfully added, **the contributor is required to opt in to the application and into the contributor token before the smart contract creator can call this function to add them**.
+
+Therefore, this function performs a serious of checks to ensure a contributor is correctly added.
 * default transaction checks
 * ensures that the only the smart contract creator can call this function
 * ensures that the new contributor has opted into the application (smart contract) and has opted into the contributor token
