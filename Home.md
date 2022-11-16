@@ -5,7 +5,7 @@
 This document provides technical documentation on the smart contract used for the NTC MVP. 
 The smart contract acts as a governing body to a data pool. This document will run through the PyTeal code of the smart contract and describe the methods to interact with it. 
 The code will be split into two steps, the creation of the smart contract and an explanation of each subroutine within the code. 
-It is assumed we will make use of the algorand Javascript SDK to automate the creation of a smart contract on the NTC frontend signed by the data pool creators nautilus wallet. The explanation of how the smart contract is deployed done is out of the scope of this document. 
+It is assumed we will make use of the algorand Javascript SDK to automate the creation of a smart contract on the NTC frontend signed by the data pool creators nautilus wallet. The explanation of how the smart contract is deployed is out of the scope of this document. 
 
 Note on terminology:
 * Dataset: this is the actual data that is uploaded and stored, e.g. a json, csv, excel, binary, or other file format
