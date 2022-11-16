@@ -632,27 +632,19 @@ Finally, the `inner_asset_transfer_txn` function is triggered to transfer the pu
 
 ```
 ### 3.13 Claim Fees Method
-This method is triggers the `claim_royalty` subroutine when smart contract creator adds the "claim_fees" instruction to the first argument of the application call.  
-This method requires the that a user has be successfully added as a data contributor. 
+This method is triggers the `claim_royalty` subroutine when a smart contract creator adds the "claim_fees" instruction to the first argument of the application call.  
+This method requires that a user has been successfully added as a data contributor. The contributor asset ID is added in the foreign-assets array of the application call arguments.
 
-Calling this method makes use of [atomic transfers](https://developer.algorand.org/docs/get-details/atomic_transfers/#:~:text=On%20Algorand%2C%20atomic%20transfers%20are,are%20implemented%20on%20other%20blockchains.) in algorand through a single group transaction containing the following 2 transactions:
-1. The first one is a NoOp application call with 3 arguments: the “buy_drt” argument, the amount of the DRT to buy, and the asset id of the DRT.
-2. The second transaction is a payment (that pays the full price of the DRT). The receiver is the contract itself.
-
-The function performs a serious of checks to ensure a DRT is correctly bought:
+The function performs a serious of checks to ensure the correct royalty fees are paid to the correct data contributor.
 * default transaction checks for both transactions
-* check there are two transactions in a single group transaction
-* checks the second transaction is a payment transaction
-* ensures that the DRT exists by looking up the DRT asset ID in the global variables
-* checks the correct amount is paid by multiplying the exchange rate by the amount of DRTs bought
-* checks the payment transaction receiver is the smart contract
-* check the user has opted into the DRT they want to purchase
-* check there is enough supply of the DRT being purchased
-* check that the sender of the first transaction is the same sender of the second transaction
+* ensures that the provided asset ID is the same asset ID stored in the global `global_contributor_asset_id` variable
+* check the application caller owns a data contributor token
+* check the application caller has opted into the application
+* checks the correct length of the application call arguments
+* computes the royalty fee and checks that it is greater than zero
+* checks the computed royalty fee is less than the current total fees recorded in the global `global_total_fees` variable
 
-Following this, the function computes the new global `global_drt_payment_row_average` and stores it. It also updates the current value of fees stored in the global variable `global_total_fees`. 
-Finally, the `inner_asset_transfer_txn` function is triggered to transfer the purchased DRT(s) to the transaction sender.
-
+Following this, the function triggers the `inner_sendpayment` function to send payment from the smart contract to the royalty fee receiver. The local account variable `local_g_drt_payment_row_average` of the royalty receiver is reset to the current value of the global `global_drt_payment_row_average` and the global `global_total_fees` is updated by subtracting the royalty fee payment amount. 
 
 ```python
 @Subroutine(TealType.none)
