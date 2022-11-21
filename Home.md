@@ -2,10 +2,11 @@
 ## 1. Background
 **NOTE:** For the mvp, all users interacting with the vault frontend will be required to sign up and generate a nautilus wallet. 
 
-This document provides technical documentation on the smart contract used for the NTC MVP. 
+This document provides technical documentation on the smart contract used for the NTC MVP. The smart contract is deployed on the Algorand network and is built using the Python library for Teal - [Pyteal](https://github.com/algorand/pyteal). [Teal}(https://developer.algorand.org/docs/get-details/dapps/avm/teal/#:~:text=Smart%20contracts%20and%20smart%20signatures,Algorand%20Virtual%20Machine%20(AVM)) is Algorand's smart contract language. 
+
 The smart contract acts as a governing body to a data pool. This document will run through the PyTeal code of the smart contract and describe the methods to interact with it. 
-The code will be split into two steps, the creation of the smart contract and an explanation of each subroutine within the code. 
-It is assumed we will make use of the algorand Javascript SDK to automate the creation of a smart contract on the NTC frontend signed by the data pool creators nautilus wallet. The explanation of how the smart contract is deployed is out of the scope of this document. 
+The code will be split into two steps, the initialisation of the smart contract and an explanation of each subroutine within the code. 
+We use the [Algorand Javascript SDK](https://github.com/algorand/js-algorand-sdk) version 1.23.2 to automate the creation of a smart contract on the NTC frontend signed by the data pool creators nautilus wallet.
 
 Note on terminology:
 * Dataset: this is the actual data that is uploaded and stored, e.g. a json, csv, excel, binary, or other file format
@@ -14,10 +15,10 @@ Note on terminology:
 * Combined data pool: A type of data pool that comprises a group of data pools, each with datasets originating from a different user
 * Data entity: A constituent data pool that is part of a combined data pool
 
-## 2. Smart Contract Creation (approval program)
-The smart contract consists of an approval program and a clearance program. The latter simply approves all requests, therefore let’s just focus on the former. 
-We assume that the user who uploaded a dataset and created a data pool is the user who signed and deployed the smart contract. 
+## 2. Smart Contract Initialisation (approval program)
+Any smart contract on Algorand consists of an approval program and a clearance program. The latter simply approves all requests, therefore let’s just focus on the former. The [approval program](https://developer.algorand.org/docs/get-details/dapps/smart-contracts/frontend/apps/#the-lifecycle-of-a-stateful-smart-contract) handles the main logic of the application. 
 
+In this explanation we assume that the user who uploaded a dataset and created a data pool is the user who signed and deployed the smart contract. 
 Lets start by defining the constants used in the smart contract app development.
 ```python
 def approval():
@@ -115,7 +116,7 @@ From the defined list of constants above, we develop the stateful smart contract
         ),
     )
 ```
-The initialise sequence takes in the nautilus account provided in the accounts array of the transaction and stores it in the global variable. It then initialises all the other global variables specified in the sequence of the "init" variable. All these variables are stored in the global state of the smart contract ( 2 Byte slices and 4 integers). The sequence also ensures, via the `Assert` function that the application call is correct, the length of the arguments is correct and the length of accounts is correct.
+The initialise sequence takes in the nautilus account provided in the accounts array of the transaction and stores it in the global variable. It then initialises all the other global variables specified in the sequence of the "init" variable. All these variables are stored in the global state of the smart contract ( 2 Byte slices and 4 integers). The sequence also ensures, via the `Assert` function that the application call is correct, the length of the arguments is correct and the length of accounts is correct. Upon successful initialisation of the smart contract, an Application ID is returned from the network. This is the unique identifier of the smart contract. All the application calls directed to the smart contract are referenced by its Application ID. 
 
 The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package", "op_contributor_token", "op_new_contributor", "op_update_drt_price", "op_update_drt_price", "op_buy_drt", "op_claim_fees". 
 1. `op_create_drt` Can only be called by the smart contract creator, i.e. the data pool creator, and it is used to create a DRT.
@@ -133,6 +134,10 @@ Before going through these 6 methods, first, let’s define the subroutines (inn
 ## 3. Subroutines
 
 This sections explains the 13 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 7 methods defined above. However, some functions are seen as helper functions to the 7 methods outlined above. There are 6 helper functions and 7 method functions. The 6 helper functions are detailed first followed by the 7 method functions.
+
+To understand some of the functions below the distinction of "inner transactions" must be understood. On Algorand, any account can transact between any other account. For smart contracts to interact with other accounts on the network i.e. for them to send transactions to the network from inside their logic, they need to have an account address. Therefore smart contracts have both an Application ID and an Application Account. When calling the smart contract to intiate its logic, you would call the application ID, however when sending the application funds, you would send it to the application account. Futhermore, if a smart contract is to send an account funds they will send the funds from the application account. 
+Therefore, inner transactions give the ability for smart contracts to issue a transaction from within their logic, i.e. sign a transaction to pay an account x amount of royalties, or sign a transaction to call another smart contract.
+
 #### 
 1. This helper subroutine performs standard checks on the transaction.
    ```python
@@ -226,7 +231,7 @@ For a given transaction, it verifies that the `rekeyTo`, `closeRemainderTo`, and
         ])
 ```
 ### 3.1.2 inner_sendPayment
-This subroutine can be used to pay a wallet by submitting an inner transaction (transaction made from within the smart contract). 
+This subroutine can be used to pay a wallet by submitting an inner transaction.
 Check also the description of the subroutine in the code.
 ```python
  @Subroutine(TealType.none)
