@@ -383,7 +383,7 @@ Note: after the data contributor has claimed their fees, their local `local_g_dr
 ```
 ## 3.2 Subroutine Methods
 ### 3.2.1 Update Data Package Hash Method
-This method makes use of the subroutine `update_data_package` to update the current hash of the data pool stored in the `global_data_package_hash` variable with the new incoming has provided in the arguments of the transaction. This subroutine ensures the default transaction checks contained in the `defaultTransactionChecks` function and that the sender of the transaction is the smart contract creator, and that there is the correct amount of arguments presented in the transaction.
+This method makes use of the subroutine `update_data_package` to update the current hash of the data pool stored in the `global_data_package_hash` variable with the new incoming has provided in the arguments of the transaction. This subroutine ensures the default transaction checks contained in the `defaultTransactionChecks` function and that the sender of the transaction is the enclave, and that there is the correct amount of arguments presented in the transaction.
 ```python
 @Subroutine(TealType.none)
     def update_data_package():
@@ -398,7 +398,7 @@ This method makes use of the subroutine `update_data_package` to update the curr
             Assert(
                 And(
                     #ensure the transaction sender is the nautilus wallet address
-                    Txn.sender() == Global.creator_address(),
+                    Txn.sender() == App.globalGet(global_enclave_address),
                     #ensure there is atleast 2 arguments
                     Txn.application_args.length() == Int(2), 
                 )
@@ -417,7 +417,7 @@ This method is triggers the `create_drt` subroutine when smart contract creator 
 * there are the correct amount of arguments provided in the application call.
 * ensures that the creator has contributed data, i.e. there is data to create a DRT from.
 
-Following this, the function makes use of the `inner_asset_create_txn` to create the DRT (ASA), providing it with 5 arguments (DRT name, DRT unit name, supply, url of DRT, hash of binary ,note ). The asset ID of the DRT is captured from this function and stored in the global variable of the smart contract. This is done to keep a record of the exchange price in Algos for the newly created DRT. The exchange price is supplied in the application call arguments array. Finally the transaction increases the global counter of DRTs created.  
+Following this, the function makes use of the `inner_asset_create_txn` to create the DRT (ASA), providing it with 5 arguments (DRT name, DRT unit name, supply, url of DRT, hash of binary ,note ). The asset ID of the DRT is captured from this function and stored in the global variable of the smart contract. This is done to keep a record of the exchange price in Algos for the newly created DRT. The exchange price, name of DRT, total supply to create, url of binary, and note are supplied in the application call arguments array. Finally the transaction increases the global counter of DRTs created.  
 
 ```python
 @Subroutine(TealType.none)
@@ -428,10 +428,10 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
         return Seq(
             #basic sanity checks
             defaultTransactionChecks(Int(0)),
-            program.check_self(
-                group_size=Int(1), #ensure 1 transaction
-                group_index=Int(0),
-            ),
+            # program.check_self(
+            #     group_size=Int(1), #ensure 1 transaction
+            #     group_index=Int(0),
+            # ),
             program.check_rekey_zero(1),
             Assert(
                 And(
@@ -442,7 +442,7 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
                     #ensure there is atleast 2 arguments
                     Txn.application_args.length() == Int(7), # instruction, name, amount, url of binary, hash of binary, note, exchange price
                     #ensure the creator has contributed, i.e. there is data to create a drt from
-                    creator_times_contributed == Int(1),
+                    creator_times_contributed >= Int(1),
                 )
             ),
             #create drt and record asset id
@@ -456,20 +456,27 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
             Approve(),
         )
 ```
-### 3.2.3 Create Contributor Token Method
-This method is triggers the `create_contributor_token` subroutine when smart contract creator adds the "contributor_token" instruction to the first argument of the application call. 
-The purpose of the contributor token is to keep track of who has contributed to the data pool for when a data contributor wants to claim fees. 
+### 3.2.3 Create Contributor Token and Append DRT Method
+This method is triggers the `init_create_contributor_append` subroutine when smart contract creator adds the "contributor_append_token" instruction to the first argument of the application call. 
+The purpose of the contributor token is to keep track of who has contributed to the data pool for when a data contributor wants to claim fees. The purpose of the append DRT is to understand who would like to become a contributor when they redeem the Append DRT.  
 The function performs a serious of checks to ensure the correct creation of the contributor token. 
 * default transaction checks
 * ensures that the only the smart contract creator can call this function
 * the contributor token does not already exist and can only be created once
+* the append DRT does not already exist and can only be created once
+* check that the creator has opted into the assets
+* that the supplied hash is not empty
+* check the contributor has not contributed data before.
 
-Following this, the function makes use of the `inner_asset_create_txn` to create the contributor token (ASA), providing it with 5 arguments (DRT name, DRT unit name, supply, url of DRT, note ). The asset ID of the contributor token is captured from this function and stored in the global variable of the smart contract `global_contributor_asset_id`. This is done to keep a record of the ID of the created token to be able to check if a data contributor owns one of these tokens in their wallet.   
+Following this, the function makes use of the `inner_asset_create_txn` to create the contributor token (ASA) and the Append DRT (ASA), providing it with 6 arguments (DRT name, DRT unit name, supply, url of DRT, and note ). The asset ID of the contributor token is captured from this function and stored in the global variable of the smart contract `global_contributor_asset_id`. The asset ID of the Append DRT is captured from this function and stored in the global variable of the smart contract `global_contributor_asset_id`. This is done to keep a record of the ID of the created token to be able to check if a data contributor owns one of these tokens in their wallet.   
 ```python
 @Subroutine(TealType.none)
-    def create_contributor_token():
-        asset_id = ScratchVar()
+    def init_create_contributor_append():
+        contrib_id = ScratchVar()
+        append_id = ScratchVar()
         contrib_exist = App.globalGet(global_contributor_asset_id)
+        append_exist = App.globalGet(global_append_asset_id)
+        btoi_rate = Btoi(Txn.application_args[6])
         return Seq(
             #basic sanity checks
             defaultTransactionChecks(Int(0)),
@@ -481,12 +488,21 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
             Assert(
                 And(
                     Txn.sender() == Global.creator_address(), #ensure transaction sender is the smart contract creator
-                    contrib_exist == Int(0) #ensure there is not already a data contributor token created
+                    contrib_exist == Int(0), #ensure there is not already a data contributor token created
+                    append_exist == Int(0),  #ensure there is not already append DRT created
                 )
             ),
-            asset_id.store(inner_asset_create_txn(Bytes("DRT_Contributor"),CONTRIBUTOR_UNIT_NAME ,Bytes("1000"), DRT_ASSET_URL ,DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
+            #name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, binHash: Expr, note: Expr
+            contrib_id.store(inner_asset_create_txn(Txn.application_args[1],Txn.application_args[2] ,Txn.application_args[3], DEFAULT_URL , DEFAULT_HASH, DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
+            append_id.store(inner_asset_create_txn(Txn.application_args[4],Txn.application_args[5], Txn.application_args[3], DEFAULT_URL , DEFAULT_HASH, DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
+
+            
             #store asset id in gloabl variable
-            App.globalPut(global_contributor_asset_id,asset_id.load()), 
+            App.globalPut(global_contributor_asset_id,contrib_id.load()), 
+            App.globalPut(global_append_asset_id,append_id.load()), 
+            
+            #store new price
+            App.globalPut(itoa(append_id.load()),btoi_rate),
             Approve(),
         )
 ```
