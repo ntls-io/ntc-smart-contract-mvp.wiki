@@ -2,7 +2,7 @@
 ## 1. Background
 **NOTE:** For the mvp, all users interacting with the vault frontend will be required to sign up and generate a nautilus wallet. 
 
-This document provides technical documentation on the smart contract used for the NTC MVP. The smart contract is deployed on the Algorand network and is built using the Python library for Teal - [Pyteal](https://github.com/algorand/pyteal). [Teal}(https://developer.algorand.org/docs/get-details/dapps/avm/teal/#:~:text=Smart%20contracts%20and%20smart%20signatures,Algorand%20Virtual%20Machine%20(AVM)) is Algorand's smart contract language. 
+This document provides technical documentation on the smart contract used for the NTC MVP. The smart contract is deployed on the Algorand network and is built using the Python library for Teal - [Pyteal](https://github.com/algorand/pyteal). [Teal](https://developer.algorand.org/docs/get-details/dapps/avm/teal/#:~:text=Smart%20contracts%20and%20smart%20signatures,Algorand%20Virtual%20Machine%20(AVM)) is Algorand's smart contract language. 
 
 The smart contract acts as a governing body to a data pool. This document will run through the PyTeal code of the smart contract and describe the methods to interact with it. 
 The code will be split into two steps, the initialisation of the smart contract and an explanation of each subroutine within the code. 
@@ -24,8 +24,9 @@ Lets start by defining the constants used in the smart contract app development.
 def approval():
     # Stored global variables
     global_data_package_hash = Bytes("data_package_hash")               # The hash of the data pool
-    global_company_wallet_address = Bytes("company_wallet_address")     # The account of the nautilus wallet   
+    global_enclave_address = Bytes("enclave_address")                   # The account of the nautilus wallet   
     global_contributor_asset_id = Bytes("global_contributor_asset_id")  # Asset ID of contributor token
+    global_append_asset_id = Bytes("global_append_asset_id")            # Asset ID of append token
     global_drt_counter= Bytes("drt_counter")                            # Counter of available DRTs
     global_drt_payment_row_average = Bytes("drt_payment_row_average")   # Computational variable for royalty fees
     global_dataset_total_rows = Bytes("dataset_total_rows")             # Computational variable for royalty fees
@@ -35,15 +36,20 @@ def approval():
     local_rows_contributed = Bytes("rows_contributed")                  # Computational variable for royalty fees 
     local_g_drt_payment_row_average = Bytes("g_drt_payment_row_average")# Computational variable for royalty fees
     local_no_times_contributed = Bytes("no_times_contributed")          # No. times contributed to pool
- 
+    local_royalty_fee = Bytes("royalty_fee")                            #royalty fee owed
+    
     # Methods
     op_create_drt = Bytes("create_drt")                                 # Method call
     op_update_data_package = Bytes("update_data_package")               # Method call
-    op_contributor_token = Bytes("contributor_token")                   # Method call
-    op_new_contributor = Bytes("add_contributor")                       # Method call   
+    op_contributor_append_token = Bytes("contributor_append_token")     # Method call
+    op_creator_contribution = Bytes("add_creator_as_contributor")       # Method call   
     op_update_drt_price = Bytes("update_drt_price")                     # Method call
     op_buy_drt = Bytes("buy_drt")                                       # Method call
     op_claim_fees = Bytes("claim_fees")                                 # Method call
+    op_append_drt = Bytes("add_data_contributor")                       # Method call
+    op_add_creator_contribution = Bytes("creator_data_validation_add")  # Method call
+    op_log_royalty = Bytes("compute_royalty_fee")                       # Method call
+
 ```
 
 From the defined list of constants above, we develop the stateful smart contract using the approval `program.events` function.
@@ -52,8 +58,8 @@ From the defined list of constants above, we develop the stateful smart contract
 # 1. If smart contract does not exist it will trigger the initialisation sequence contained in the "init" variable.
 # 2. An Optin transaction is simply approved.
 # 3. If the transaction type is a NoOp transaction, i.e. an Application Call, then it checks the first argument of the call which must be equal to one of the method call variables
-# "op_create_drt", "op_update_data_package", "op_contributor_token", "op_new_contributor", "op_update_drt_price", "op_update_drt_price", 
-# "op_buy_drt", "op_claim_fees".
+# "op_create_drt", "op_update_data_package", "op_contributor_append_token", "op_creator_contribution", "op_add_creator_contribution","op_update_drt_price", "op_update_drt_price", 
+# "op_buy_drt", "op_claim_fees", "op_append_drt","op_log_royalty".
     return program.event(
         init=Seq( 
             [
@@ -66,7 +72,7 @@ From the defined list of constants above, we develop the stateful smart contract
                     Txn.accounts.length() == Int(1),
                     ),                  
                 # Store nautilus company wallet address 
-                App.globalPut(global_company_wallet_address, Txn.accounts[1]), 
+                App.globalPut(global_enclave_address, Txn.accounts[1]), 
                 # Initialise global variables
                 App.globalPut(global_drt_counter, Int(0)),
                 App.globalPut(global_drt_payment_row_average, Int(0)),
@@ -77,11 +83,11 @@ From the defined list of constants above, we develop the stateful smart contract
                 Approve(), 
             ]
         ),
-        opt_in=Seq( 
+        opt_in=Seq(
             Approve(),
         ),
         no_op=Seq(
-        # Condition expression
+            # Condition expression
             Cond( 
                 [
                     Txn.application_args[0] == op_create_drt,
@@ -92,48 +98,63 @@ From the defined list of constants above, we develop the stateful smart contract
                     update_data_package(),
                 ],
                 [
-                    Txn.application_args[0] == op_contributor_token,
-                    create_contributor_token(),
+                    Txn.application_args[0] == op_creator_contribution,
+                    init_add_creator_contribution(Txn.accounts[1], Txn.assets[0]),
                 ],
                 [
-                    Txn.application_args[0] == op_new_contributor,
-                    add_new_contributor(Txn.accounts[1], Txn.assets[0]),
+                    Txn.application_args[0] == op_contributor_append_token,
+                    init_create_contributor_append(),
+                ],
+                [
+                    Txn.application_args[0] == op_add_creator_contribution,
+                    add_creator_contribution(),
                 ],
                 [
                     Txn.application_args[0] == op_update_drt_price,
                     update_drt_price(),
                 ],
-                 [
+                [
                     Txn.application_args[0] == op_buy_drt,
                     buy_drt(),
                 ],
-                 [
+                [
                     Txn.application_args[0] == op_claim_fees,
                     claim_royalty(Txn.sender(), Txn.assets[0]),
+                ],
+                [
+                    Txn.application_args[0] == op_append_drt,
+                    redeem_append_drt(),
+                ],
+                [
+                    Txn.application_args[0] == op_log_royalty,
+                    store_royalty_fee(Txn.accounts[0])
                 ],
             ),
             Reject(),
         ),
     )
 ```
-The initialise sequence takes in the nautilus account provided in the accounts array of the transaction and stores it in the global variable. It then initialises all the other global variables specified in the sequence of the "init" variable. All these variables are stored in the global state of the smart contract ( 2 Byte slices and 4 integers). The sequence also ensures, via the `Assert` function that the application call is correct, the length of the arguments is correct and the length of accounts is correct. Upon successful initialisation of the smart contract, an Application ID is returned from the network. This is the unique identifier of the smart contract. All the application calls directed to the smart contract are referenced by its Application ID. 
+The initialise sequence takes in the enclaves account provided in the accounts array of the transaction and stores it in the global variable. It then initialises all the other global variables specified in the sequence of the "init" variable. All these variables are stored in the global state of the smart contract ( 2 Byte slices and 4 integers). The sequence also ensures, via the `Assert` function that the application call is correct, the length of the arguments is correct and the length of accounts is correct. Upon successful initialisation of the smart contract, an Application ID is returned from the network. This is the unique identifier of the smart contract. All the application calls directed to the smart contract are referenced by its Application ID. 
 
-The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package", "op_contributor_token", "op_new_contributor", "op_update_drt_price", "op_update_drt_price", "op_buy_drt", "op_claim_fees". 
+The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package", "op_contributor_append_token", "op_creator_contribution", "op_add_creator_contribution","op_update_drt_price", "op_buy_drt", "op_claim_fees", "op_append_drt","op_log_royalty". 
 1. `op_create_drt` Can only be called by the smart contract creator, i.e. the data pool creator, and it is used to create a DRT.
-2. `op_update_data_package` Can only be called by the smart contract creator and it is used to updated the hash of the data pool. 
-3. `op_new_contributor` Can only be called by the smart contract creator, and this method adds a new contributor to the data pool. 
-4. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
-5. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
-6. `op_claim_fees` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract.
-7. `create_contributor_token` This method can only be called by the smart contract creator, and it is to create the contributor token to be issued to users who have contributed data. 
+2. `op_update_data_package` Can only be called by the enclave and it is used to updated the hash of the data pool. 
+3. `op_contributor_append_token` Can only be called by the smart contract creator, and this method creates the append and contributor tokens.
+4. `op_add_creator_contribution` Can only be called by the enclave, and this method adds additional data from the smart contract creator. 
+5. `op_creator_contribution` This is called upon initialisation of the smart contract, this is to specify the first data contribution of the smart contract creator.
+6. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
+7. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
+8. `op_claim_fees` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract.
+9. `op_append_drt` This method is called in a group transaction from enclaves account when a user who has bought the Append DRT wants to redeem the drt in exchange for becoming a data contributor.  
+10. `op_log_royalty` This method is called by anyone who is a data contributor to log the current royalty fee owed to them in their local variables. 
 
 Note that all other undefined requests are rejected.
 
-Before going through these 6 methods, first, let’s define the subroutines (inner functions) of the smart contract.
+Before going through these 10 methods, first, let’s define the subroutines (inner functions) of the smart contract.
 
 ## 3. Subroutines
 
-This sections explains the 13 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 7 methods defined above. However, some functions are seen as helper functions to the 7 methods outlined above. There are 6 helper functions and 7 method functions. The 6 helper functions are detailed first followed by the 7 method functions.
+This sections explains the 16 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 10 methods defined above. However, some functions are seen as helper functions to the 10 methods outlined above. There are 6 helper functions and 10 method functions. The 6 helper functions are detailed first followed by the 10 method functions.
 
 To understand some of the functions below the distinction of "inner transactions" must be understood. On Algorand, any account can transact between any other account. For smart contracts to interact with other accounts on the network i.e. for them to send transactions to the network from inside their logic, they need to have an account address. Therefore, smart contracts have both an Application ID and an Application Account. When calling the smart contract to initiate its logic, you would call the application ID, however when sending the smart contract funds, you would send it to the application account. Furthermore, if a smart contract is to send an external account any funds they will sign the transaction with their application account and send the funds.
 Therefore, inner transactions give the ability for smart contracts to issue a transaction from within their logic, i.e. sign a transaction to pay an account x amount of royalties, or sign a transaction to call another smart contract.
@@ -183,15 +204,15 @@ Therefore, inner transactions give the ability for smart contracts to issue a tr
    @Subroutine(TealType.none)
     def create_drt()
    ```
-9. This method subroutine creates the contributor token for this application.
+9. This method subroutine is part of the initialisation of the smart contract and creates the contributor and append tokens for this application.
    ```python
-   @Subroutine(TealType.none)
-    def create_contributor_token()
+    @Subroutine(TealType.none)
+    def init_create_contributor_append():
    ```
-10. This method subroutine starts the method for adding a new data pool contributor.
+10. This method subroutine starts the method for adding a new data pool contributor form the redemption of the Append DRT asset.
    ```python
-   @Subroutine(TealType.none)
-    def add_new_contributor(added_account: Expr, asset_id: Expr)
+ @Subroutine(TealType.none)
+    def redeem_append_drt():
    ```
 11. This method subroutine updates the price of a DRT that is stored in the global variables.  
    ```python
@@ -208,6 +229,23 @@ Therefore, inner transactions give the ability for smart contracts to issue a tr
     @Subroutine(TealType.none)
     def buy_drt()
     ```
+14. This method subroutine is part of the initialisation of the smart contract and adds the creators initial data contribution to the application.
+    ```python
+    @Subroutine(TealType.none)
+    def init_add_creator_contribution(added_account: Expr, asset_id: Expr):)
+    ```
+15. This method subroutine starts the method for when the smart contract creator wants to add additional data.
+    ```python
+    @Subroutine(TealType.none)
+    def add_creator_contribution():
+    ```
+15. This method subroutine starts the method for storing the current royalty fee owed in the data contributors account.
+    ```python
+    @Subroutine(TealType.none)
+    def store_royalty_fee(acc: Expr):
+    ```
+   
+
 ## 3.1 Helper Subroutine Functions
 ### 3.1.1 defaultTransactionChecks
 This helper subroutine is used to perform some default checks on the incoming transactions. 
