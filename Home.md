@@ -365,10 +365,12 @@ L_n = the total number of rows for all datasets at the point a DRT is issued and
 g(1,n) = V_n / L_n + g(1,n-1), only update this when a DRT is paid for, V_n is the value of that DRT,  so it computes the price per row for the new DRT and adds that to the previous value of g(1)
 
 g(2,n) = just tracks the total number of rows for all datasets, updated the same time as g(1,n)
+
 l(1,k) = the value of g(1) when the data pool joins, updated also if D_k cashes out with the current value of g_1 at cash out.
+
 l(2,k) = the length in rows of this dataset
 
-We store in the global variable `global_drt_payment_row_average` the average payment per row, every time a DRT is purchased. When a data contributor adds data to the data pool, we capture the current value of `global_drt_payment_row_average` at the time of joining the pool and the length of rows contributed in the local account variables, `local_g_drt_payment_row_average` and `local_rows_contributed`, of the data contributor.
+We store in the global variable `global_drt_payment_row_average` (g(1,n)) the average payment per row, every time a DRT is purchased. When a data contributor adds data to the data pool, we capture the current value of `global_drt_payment_row_average` at the time of joining the pool and the length of rows contributed in the local account variables, `local_g_drt_payment_row_average` (l(1,k)) and `local_rows_contributed` (l(2,k)), of the data contributor.
 
 When a data owner wants to claim their fees and cash out, their payment is the length of their dataset times the average payment per row, minus the average payment per row when they joined.
 Note: after the data contributor has claimed their fees, their local `local_g_drt_payment_row_average` variable resets to the current global `global_drt_payment_row_average` at the time the fees have been successfully claimed. 
