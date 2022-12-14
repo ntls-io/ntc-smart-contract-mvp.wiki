@@ -357,7 +357,9 @@ It essentially takes its current value stored in the global variable and adds it
 ### 3.1.6 compute_royalty_fee
 This helper subroutine computes the royalty fee for each data contributor when they initiate the claim fees method. The royalty fee is based on the amount of data contributed (measured in rows of data contributed) to the data pool. 
 #### The method for calculating the fees 
+
 D_k = the kth dataset
+
 L_n = the total number of rows for all datasets at the point a DRT is issued and paid for = sum(len(D_1), len(D_2), …, len(D_n))
 
 g(1,n) = V_n / L_n + g(1,n-1), only update this when a DRT is paid for, V_n is the value of that DRT,  so it computes the price per row for the new DRT and adds that to the previous value of g(1)
