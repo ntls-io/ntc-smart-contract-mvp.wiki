@@ -506,33 +506,26 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
             Approve(),
         )
 ```
-### 3.2.4 Add New Contributor Method
-This method is triggers the `add_new_contributor` subroutine when smart contract creator adds the "add_contributor" instruction to the first argument of the application call.
-
-For a new contributor to be successfully added, **the contributor is required to opt in to the application and into the contributor token before the smart contract creator can call this function to add them**.
-
-Therefore, this function performs a serious of checks to ensure a contributor is correctly added.
+### 3.2.4 Add data creators contribution on initialisation
+This method is triggers the `init_add_creator_contribution` subroutine when smart contract creator adds the "add_creator_as_contributor" instruction to the first argument of the application call. 
+This instruction is only triggered during the creation of the data pool and can only be triggered once. The purpose is for the data creator to initialise the creators first contribution to the data pool and the data creator is sent the first contributor token.
+The function performs a series of checks before initialising the first data package. 
 * default transaction checks
 * ensures that the only the smart contract creator can call this function
-* ensures that the new contributor has opted into the application (smart contract) and has opted into the contributor token
-* there is the correct amount of arguments in the application call
-* there is no pending royalty fee owed to the new contributor - this is to account for existing contributors wanting to add more data
-* the new data hash from the additional data provided by the contributor is not empty and is not the same as the current globally stored hash
+* ensures the creator has not already initialised the data pool
+* ensures the creator has opted into the contributor token 
+* check the creator has opted into the application 
+* ensures the data package has is not zero
 
-During the setup of a smart contract, it is important to ensure that the creator of the smart contract has been added as a data contributor before any others have been added. An if statement and a boolean stored in the local variables of the smart contract creator is used to check that the contributor has not contributed yet and then adds the smart contract creator as a contributor. If the smart contract creator has already contributed then the following happens:
-1. the current global `global_drt_payment_row_average` variable is stored in the local account variable of the contributor
-2. the length of rows contributed to the data pool is stored in the local account of the contributor. If the contributor has already added data and there is no royalty fee to claim ,i.e. a DRT has not been purchased since they were first added, then the new length of rows of data is added to the existing length. 
-3. the counter to keep track of the no. of times a data contributor has contributed is updated in their local account variables
-4. the total length of the data pool rows is updated to include the new length of data rows added. 
- 
+Following this, the function makes use of the `inner_asset_transfer_txn` to transfer the contributor token (ASA) to the creators account. The local variables of the contributors account are updated.   
 ```python
-     @Subroutine(TealType.none)
-    def add_new_contributor(added_account: Expr, asset_id: Expr):
-        accountAssetBalance = AssetHolding.balance(added_account, asset_id)
-        new_rows = Btoi(Txn.application_args[1])
-        creator_times_contributed = App.localGet(Txn.sender(),local_no_times_contributed)
-        royalty_fee = compute_royalty_fee(added_account)
-        new_hash = Txn.application_args[2]
+@Subroutine(TealType.none)
+    def init_add_creator_contribution(added_account: Expr, asset_id: Expr):
+        accountAssetBalance = AssetHolding.balance(added_account, asset_id) #check creator has opted into contributor
+        new_rows = Btoi(Txn.application_args[1]) #store rows of data to append
+        royalty_fee = compute_royalty_fee(added_account) #compute creator royalty fee
+        new_hash = Txn.application_args[2] #store the new data hash
+        creator_no_contributed = App.localGet(Txn.sender(),local_no_times_contributed)
         return Seq(
             accountAssetBalance,
             #basic santiy checks
@@ -560,30 +553,114 @@ During the setup of a smart contract, it is important to ensure that the creator
                     new_hash != App.globalGet(global_data_package_hash),
                     #ensure new hash not nothing
                     new_hash != Bytes(""),
+                    #ensure added account is creators address
+                    added_account == Global.creator_address(),
+                    #ensure creator has not already contributed
+                    creator_no_contributed == Int(0),
                 )
             ),
-            #part of the smart contract initialisation
-            If(And(creator_times_contributed == Int(0), App.globalGet(global_dataset_total_rows) == Int(0), added_account == Global.creator_address()))
-            .Then( 
-                  inner_asset_transfer_txn(asset_id, Int(1), Txn.sender()),
-                  App.localPut(Txn.sender(), local_no_times_contributed, Int(1)),
-                  App.localPut(Txn.sender(),local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),       
-                  App.localPut(Txn.sender(),local_rows_contributed, new_rows ),
-                  App.globalPut(global_dataset_total_rows, new_rows),
-                  App.globalPut(global_data_package_hash, new_hash),
-                  Approve(),
-                  )
-            #post initialisation
-            .ElseIf(And(creator_times_contributed > Int(0), added_account != Global.creator_address()))
-            .Then(
-                App.localPut(added_account,local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),       
-                App.localPut(added_account,local_rows_contributed, (Btoi(Txn.application_args[1]) + App.localGet(added_account, local_rows_contributed))),
-                App.localPut(added_account, local_no_times_contributed, (App.localGet(added_account, local_no_times_contributed)+Int(1))),
-                App.globalPut(global_data_package_hash, new_hash),
-                App.globalPut(global_dataset_total_rows, (new_rows + App.globalGet(global_dataset_total_rows))),
-                Approve(),
-                ),
+            #send contributor asset to creator
+            inner_asset_transfer_txn(asset_id, Int(1), Txn.sender()),
+        
+            # add contribution counter in local variable
+            App.localPut(added_account, local_no_times_contributed, Int(1)),           
+            # add new row average to local
+            App.localPut(Txn.sender(),local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),    
+            # add no of rows contributed
+            App.localPut(added_account,local_rows_contributed, (Btoi(Txn.application_args[1]) + App.localGet(added_account, local_rows_contributed))),
+        
+            #update global hash 
+            App.globalPut(global_data_package_hash, new_hash),
+            #update global row counter
+            App.globalPut(global_dataset_total_rows, (new_rows + App.globalGet(global_dataset_total_rows))),
+
+            Approve(),
         )
+```
+
+### 3.2.4 Add additional data from the creator Method
+This method is triggers the `add_creator_contribution` subroutine when smart contract creator wants to add more additional data after initialisation. To do the enclaves account has to sign a transaction to validate and verify the incoming data with the instruction  "creator_data_validation_add" added to the first argument of the application call.
+The application call also includes the additional rows of data to add to the creators count and the new data package hash as well as an approval boolean.
+The function performs a series of checks before the additional data is added recorded on the smart contract. 
+* default transaction checks
+* ensures that the only the enclave account can call this function
+* ensures the account adding the data is the creator of the smart contract account
+* checks the validation of the data is approved
+* checks the creator of the smart contract has opted into the contributor token and currently holds a balance of 1
+* checks the creator has already contributed during initialisation of the pool
+* checks the creator is still opted in to the smart contract
+* ensures the new hash does not equal the old one and that it is not empty
+* ensures there is no pending royalty fee for the creator to claim
+
+Upon successfully approving the above checks, the following happens:
+1. the current global `global_drt_payment_row_average` variable is stored in the local account variable of the creator
+2. the length of rows contributed to the data pool is stored in the local account of the creator. If the creator has already added data and there is no royalty fee to claim ,i.e. a DRT has not been purchased since they were first added, then the new length of rows of data is added to the existing length. 
+3. the counter to keep track of the no. of times the creator has contributed is updated in their local account variables
+4. the total length of the data pool rows is updated to include the new length of data rows added. 
+5. the new hash of the data package is updated.
+ 
+```python
+     @Subroutine(TealType.none)
+    def add_creator_contribution():
+        
+        accountAssetBalance = AssetHolding.balance(Txn.accounts[1], Txn.assets[0]) #check creator has opted into contributor and has a contributor token
+        royalty_fee = compute_royalty_fee(Txn.accounts[1]) #compute creator royalty fee
+        creator_no_contributed = App.localGet(Txn.accounts[1],local_no_times_contributed) #store no times contributed
+        
+        
+        new_rows = Btoi(Txn.application_args[1]) #store rows of data to append, gathered from enclave
+        new_hash = Txn.application_args[2] #store the new data hash, gathered from enclave
+        approved = Btoi(Txn.application_args[3]) #approved yes (1) or no (0)
+        
+        return Seq(
+            accountAssetBalance,
+            #basic santiy checks
+            defaultTransactionChecks(Int(0)),
+            program.check_self(
+                 group_size=Int(1), #ensure 2 transactions
+                 group_index=Int(0),
+            ),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    #check the sender of transaction 1 is the enclave address
+                    Txn.sender() == App.globalGet(global_enclave_address),
+                    #check the sender of transaction 2 is the enclave
+                    Txn.accounts[1] == Global.creator_address(),
+                    # #check it is approved
+                    approved == Int(1),
+                    # #check that the receiver of the token has opted in. 
+                    accountAssetBalance.hasValue(),
+                    #ensure asset provided is the same as contributor asset ID
+                    Txn.assets[0] == App.globalGet(global_contributor_asset_id),
+                    # #ensure there is atleast 4 arguments
+                    Txn.application_args.length() == Int(4),
+                    #check creator is still opted in 
+                    App.optedIn(Txn.accounts[1], Global.current_application_id()),
+                    #ensure royalty fee is zero for creator
+                    royalty_fee == Int(0),
+                    #ensure hashes are not the same
+                    new_hash != App.globalGet(global_data_package_hash),
+                    #ensure new hash not nothing
+                    new_hash != Bytes(""),
+                    #ensure creator has already contributed during initialisation
+                    creator_no_contributed >= Int(1),
+                )
+            ),
+            # add contribution counter in local variable
+            App.localPut(Txn.accounts[1], local_no_times_contributed, (creator_no_contributed+Int(1))),       
+            # add new row average to local
+            App.localPut(Txn.accounts[1],local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),    
+            # add no of rows contributed
+            App.localPut(Txn.accounts[1],local_rows_contributed, (new_rows + App.localGet(Txn.accounts[1], local_rows_contributed))),
+        
+            #update global hash 
+            App.globalPut(global_data_package_hash, new_hash),
+            #update global row counter
+            App.globalPut(global_dataset_total_rows, (new_rows + App.globalGet(global_dataset_total_rows))),
+            Approve(),
+        )
+
 ```
 ### 3.11 Update DRT Price Method
 This method is triggers the `update_drt_price` subroutine when smart contract creator adds the "update_drt_price" instruction to the first argument of the application call.  
