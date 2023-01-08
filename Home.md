@@ -473,8 +473,109 @@ Following this, the function makes use of the `inner_asset_create_txn` to create
             Approve(),
         )
 ```
+### 3.2.3 Redeeem Append DRT Method
+This method triggers the `redeem_append_drt` subroutine when the argument "add_data_contributor" is added to the second transaction in a group transaction sent from the enclaves account. 
+The purpose of this method is instruct the smart contract to add a data contributor. To be added as a data contributor, a user must purchase the Append DRT and redeem it. To redeem the Append DRT means to transfer the Append DRT asset back to the smart contracts account. 
+Before a user can begin to redeem the Append DRT and be added as a data contributor the user is to currently ownn an Append DRT purchased from the same smart contract.
 
-### 3.2.5 Update DRT Price Method
+For this function to successfully add a data contributor, a group transaction is created. The group transaction consists of:
+1. Txn 1: an asset transfer transaction of the Append DRT asset from the contributors account to the smart contracts account
+2. Txn: an application call to the smart contract from the enclaves account instructing that the additional data has been validated and verified inside the enclave and the smart contract can add the sender (redeemer) of the append DRT asset as a data contributor.
+
+The function performs a serious of checks to ensure a data contributor is correctly added:
+* default transaction checks for both transactions
+* checks there is not a pending contributor token to claim. 
+* checks the first transaction is a transfer transaction and that the asset transferred is the append DRT asset for this smart contract
+* checks the sender of the second transaction is the enclaves account
+* checks the new hash of the data is not equal to the previous hash and is not zero
+* checks the sender of the first transaction is the same account that is referenced in the second transaction from the enclave. 
+
+Upon successfully approving the above checks, the following happens:
+1. the current global `global_drt_payment_row_average` variable is stored in a global variable.
+2. the length of rows contributed to the data pool is stored as a global variable. 
+3. the total length of the data pool rows is updated to include the new length of data rows added. 
+4. the address of the data contributor is stored in a global variable.
+5. the new hash of the data package is updated.
+
+```python
+@Subroutine(TealType.none)
+    def redeem_append_drt():
+        contrib_id = ScratchVar()  
+        #added account
+        contributor_account = Txn.accounts[1],
+        #store asset id of append drt
+        appendID = Gtxn[0].xfer_asset()
+        #store rows of data to append
+        new_rows = Btoi(Txn.application_args[1])
+        #store the new data hash
+        new_hash = Txn.application_args[2]
+        # store approval
+        approved = Btoi(Txn.application_args[3])
+        
+        contributor_variables_1 = App.globalGet(global_new_contributor_variables)
+        contributor_variables_2 = App.globalGet(global_new_contributor_address)
+        contributor_variables_3 = App.globalGet(global_new_contributor_address)
+        
+        init = App.globalGet(global_init)
+        
+        return Seq(
+             #basic sanity checks
+            defaultTransactionChecks(Int(0)),  # Perform default transaction checks
+            defaultTransactionChecks(Int(1)), # Perform default transaction checks
+            program.check_rekey_zero(1),
+       
+            Assert(
+                And(
+                    #check group size
+                    Global.group_size() == Int(2),
+                    #check the attached account is equal to the account who sent the append drt
+                    Txn.accounts[1] == Gtxn[0].sender(),
+                    #check the attached asset is equal to the contributor token
+                    # Txn.assets[0] == App.globalGet(global_contributor_asset_id),
+                    #check the sender of this transaction is the enclaves accounts
+                    Txn.sender() == App.globalGet(global_enclave_address),
+                    #check the first transaction was an asset transfer
+                    Gtxn[0].type_enum() == TxnType.AssetTransfer,
+                    #check the receiver of the asset transfer was the smart contract
+                    Global.current_application_address() == Gtxn[0].asset_receiver(), # check the reciever of the asset transfer is the smart cotnract
+                    #check the asset is the append drt
+                    appendID == App.globalGet(global_append_asset_id),
+                    #ensure hashes are not the same
+                    new_hash != App.globalGet(global_data_package_hash),
+                    #ensure new hash not nothing
+                    new_hash != Bytes(""),
+                    #ensure approved
+                    approved == Int(1),
+                    #ensure asset amount is equal to 1
+                    Gtxn[0].asset_amount() == Int(1),
+                    #ensure there is not a pending contributor token to transfer
+                    contributor_variables_1 == Int(0),
+                    contributor_variables_2 == Int(0),
+                    contributor_variables_3 == Int(0),
+                    
+                    init != Int(0),
+                )
+            ),
+            #create contributor token
+            #store smart contract ID in asset URL field
+            #name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, binHash: Expr, note: Expr
+            contrib_id.store(inner_asset_create_txn(Bytes("Contributor"),Bytes("CONTRIB") ,Bytes("1"),itoa(Global.current_application_id()), DEFAULT_HASH, DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
+            
+            # store newly created asset ID, address, variables in global variables
+            App.globalPut(global_new_contributor, contrib_id.load()),
+            App.globalPut(global_new_contributor_address,Txn.accounts[1]),
+            App.globalPut(global_new_contributor_variables, Concat(Itob(App.globalGet(global_drt_payment_row_average)),Itob(Btoi(Txn.application_args[1])))),
+
+            #update global hash 
+            App.globalPut(global_data_package_hash, new_hash),
+            #update global row counter
+            App.globalPut(global_dataset_total_rows, (new_rows + App.globalGet(global_dataset_total_rows))),
+
+            Approve(),
+        )
+```
+
+### 3.2.4 Update DRT Price Method
 This method is triggers the `update_drt_price` subroutine when smart contract creator adds the "update_drt_price" instruction to the first argument of the application call.  
 Note: 3000000 microAlgos == 3 Algos. 
 
@@ -521,7 +622,7 @@ The DRT is stored in the global variables with the following format:
             Approve(),
         )
 ```
-### 3.2.6 Buy DRT Method
+### 3.2.5 Buy DRT Method
 This method is triggers the `buy_drt` subroutine when smart contract creator adds the "buy_drt" instruction to the first argument of the application call.  
 This method requires the buyer of the DRT to have opted into the asset they want to purchase.
 Calling this method makes use of [atomic transfers](https://developer.algorand.org/docs/get-details/atomic_transfers/#:~:text=On%20Algorand%2C%20atomic%20transfers%20are,are%20implemented%20on%20other%20blockchains.) in algorand through a single group transaction containing the following 2 transactions:
@@ -587,27 +688,28 @@ Finally, the `inner_asset_transfer_txn` function is triggered to transfer the pu
         )
 
 ```
-### 3.2.7 Claim Fees Method
-This method is triggers the `claim_royalty` subroutine when a smart contract creator adds the "claim_fees" instruction to the first argument of the application call.  
+### 3.2.6 Claim Fees Method
+This method is triggers the `claim_royalty_contributor` subroutine when a smart contract creator adds the "claim_royalty_contributor" instruction to the first argument of the application call.  
 This method requires that a user has been successfully added as a data contributor. The contributor asset ID is added in the foreign-assets array of the application call arguments.
 
 The function performs a serious of checks to ensure the correct royalty fees are paid to the correct data contributor.
 * default transaction checks for both transactions
-* ensures that the provided asset ID is the same asset ID stored in the global `global_contributor_asset_id` variable
-* check the application caller owns a data contributor token
-* check the application caller has opted into the application
+* ensures that the provided asset ID is the same asset ID stored in box storage.
+* check the application caller owns the data contributor token
 * checks the correct length of the application call arguments
 * computes the royalty fee and checks that it is greater than zero
 * checks the computed royalty fee is less than the current total fees recorded in the global `global_total_fees` variable
 
-Following this, the function triggers the `inner_sendpayment` function to send payment from the smart contract to the royalty fee receiver. The local account variable `local_g_drt_payment_row_average` of the royalty receiver is reset to the current value of the global `global_drt_payment_row_average` and the global `global_total_fees` is updated by subtracting the royalty fee payment amount. 
+Following this, the function triggers the `inner_sendpayment` function to send payment from the smart contract to the royalty fee receiver. The variables `local_g_drt_payment_row_average` of the contributor token are reset to the current value of the global `global_drt_payment_row_average` and the global `global_total_fees` is updated by subtracting the royalty fee payment amount. 
 
 ```python
-@Subroutine(TealType.none)
-    def claim_royalty(account: Expr, asset_id: Expr):
+ @Subroutine(TealType.none)
+    def claim_royalty_contributor(account: Expr, asset_id: Expr):
         accountAssetBalance = AssetHolding.balance(account, asset_id)
-        royalty_fee = compute_royalty_fee(account)
+        royalty_fee = compute_royalty_box(asset_id)
         fees_change = ScratchVar()
+        
+        init = App.globalGet(global_init)
         return Seq(
             accountAssetBalance,
             #basic santiy checks
@@ -619,125 +721,122 @@ Following this, the function triggers the `inner_sendpayment` function to send p
             program.check_rekey_zero(1),
             Assert(
                 And(
-                    #check the passed asset is the equal to the globally stored one
-                    App.globalGet(global_contributor_asset_id) == asset_id,
                     #check that the recevier of the token has opted in and has a balance of 1 contributor token
                     accountAssetBalance.hasValue(),
+                    accountAssetBalance.value() == Int(1),
                     #ensure the correct amount of arguments
                     Txn.application_args.length() == Int(1), 
-                    #check added_account has opted into smart contract
-                    App.optedIn(account, Global.current_application_id()),
-                    #ensure royalty fee is greater than zero account
+                    #ensure royalty fee is greater than zero
                     royalty_fee > Int(0),
+                    #ensure royalty fee is less than or equal to the total
                     App.globalGet(global_total_fees) >= royalty_fee,
+                    
+                    init != Int(0),
                 )
             ),
             fees_change.store(royalty_fee),
             #transfer the amount
             inner_sendPayment(Txn.sender(), royalty_fee),
-            #reset the local variable ( as if the user has rejoined the pool )
-            App.localPut(account,local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),          
+            #reset the box variables for contributor token ( as if the user has just conrtibuted )
+            App.box_replace(itoa(asset_id), Int(0), Itob(App.globalGet(global_drt_payment_row_average))),
             #minus fee payout from total fees collected
             App.globalPut(global_total_fees, (App.globalGet(global_total_fees) - fees_change.load())),
-            #Approve
+    
             Approve(),
-        )
+        ) 
 ```
-### 3.2.8 Redeeem Append DRT Method
-This method triggers the `redeem_append_drt` subroutine when the argument "add_data_contributor" is added to the second transaction in a group transaction sent from the enclaves account. 
-The purpose of this method is instruct the smart contract to add a data contributor. To be added as a data contributor, a user must purchase the Append DRT and redeem it. To redeem the Append DRT means to transfer the Append DRT asset back to the smart contracts account. 
-Before a user can begin to redeem the Append DRT and be added as a data contributor the user is required to opt into the contributors token of the smart contract they would like to contribute to and the smart contract itself in addition to currently owning an Append DRT purchased from the same smart contract.
+### 3.2.7 Init Contract Method
+This method is triggers the `init_contract` subroutine when a smart contract creator adds the "init_contract" instruction to the first argument of the application call.  
+The required arguments for this call include 
+- Amount of data rows initially contributed by the data pool creator
+- Hash of the data
+- Name of the Append DRT
+- Unit name of the Append DRT
+- Price of the Append DRT
 
-For this function to successfully add a data contributor, a group transaction is created. The group transaction consists of:
-1. Txn 1: an asset transfer transaction of the Append DRT asset from the contributors account to the smart contracts account
-2. Txn: an application call to the smart contract from the enclaves account instructing that the additional data has been validated and verified inside the enclave and the smart contract can add the sender (redeemer) of the append DRT asset as a data contributor.
-
-The function performs a serious of checks to ensure a data contributor is correctly added:
+The function performs a serious of checks to ensure the correct initialisation of the smart contract.
 * default transaction checks for both transactions
-* checks the first transaction is a transfer transaction and that the asset transferred is the append DRT asset for this smart contract
-* checks the sender of the first transaction has opted in to the smart contract and the contributor token
-* checks the sender of the second transaction is the enclaves account
-* checks the new hash of the data is not equal to the previous hash and is not zero
-* checks the sender of the first transaction is the same account that is referenced in the second transaction from the enclave. 
-* checks the sender of the first transaction has no pending royalty fees to claim
+* ensures that there is not a pre-existing append DRT.
+* check the application caller is the enclave
+* checks the correct length of the application call arguments
+* computes there is no pending contributor token to claim
+* checks the hash is not zero and that the amount of data contributed is not zero
 
-Upon successfully approving the above checks, the following happens:
-1. the current global `global_drt_payment_row_average` variable is stored in the local account variable of the contributor
-2. the length of rows contributed to the data pool is stored in the local account of the contributor. If the contributor has already added data and there is no royalty fee to claim ,i.e. a DRT has not been purchased since they were first added, then the new length of rows of data is added to the existing length. 
-3. the counter to keep track of the no. of times the contributor has contributed is updated in their local account variables
-4. the total length of the data pool rows is updated to include the new length of data rows added. 
-5. the new hash of the data package is updated.
-6. if the contributor already possess the contributor token then the contributor token is not sent to the contributor otherwise the contributor receives the contributors token.  
+Following this, the function triggers the `inner_asset_create_txn` function to create the append DRT and the contributor token representing the initial contribution for the smart contract creator to claim. The global hash and rows of data variables are updated. 
 
 ```python
 @Subroutine(TealType.none)
-    def redeem_append_drt():
-        #added account
-        contributor_account = Txn.accounts[1],
-        #store senders asset holdings of contributor token to check for opting in 
-        contributorOptIn = AssetHolding.balance(Txn.accounts[1], Txn.assets[0])
-        #store asset id of append drt
-        appendID = Gtxn[0].xfer_asset()
-        #store rows of data to append
-        new_rows = Btoi(Txn.application_args[1])
-        #store the new data hash
-        new_hash = Txn.application_args[2]
-        # store approval
-        approved = Btoi(Txn.application_args[3])
-        #compute royalty fee for sender
-        royalty_fee = compute_royalty_fee(Txn.accounts[1]) 
+    def init_contract():
+        append_id = ScratchVar()
+        append_exist = App.globalGet(global_append_asset_id)
         
+        contrib_id = ScratchVar()
+        
+        init_rows = Btoi(Txn.application_args[1]) #store rows of data to append
+        new_hash = Txn.application_args[2] #store the new data hash
+        added_account = Txn.accounts[1] #store creators account to be added as a contributor
+        
+        contributor_variables_1 = App.globalGet(global_new_contributor_variables)
+        contributor_variables_2 = App.globalGet(global_new_contributor_address)
+        contributor_variables_3 = App.globalGet(global_new_contributor_address)
+        
+        init = App.globalGet(global_init)
         return Seq(
-             #basic sanity checks
-            defaultTransactionChecks(Int(0)),  # Perform default transaction checks
-            defaultTransactionChecks(Int(1)), # Perform default transaction checks
+            #basic sanity checks
+            defaultTransactionChecks(Int(0)),
+            program.check_self(
+                group_size=Int(1), 
+                group_index=Int(0),
+            ),
             program.check_rekey_zero(1),
-           
-            contributorOptIn,
             Assert(
                 And(
-                    #check group size
-                    Global.group_size() == Int(2),
-                    #check the attached account is equal to the account who sent the append drt
-                    Txn.accounts[1] == Gtxn[0].sender(),
-                    #check the attached asset is equal to the contributor token
-                    Txn.assets[0] == App.globalGet(global_contributor_asset_id),
-                    #check the sender of this transaction is the enclaves accounts
-                    Txn.sender() == App.globalGet(global_enclave_address),
-                    #check the first transaction was an asset transfer
-                    Gtxn[0].type_enum() == TxnType.AssetTransfer,
-                    #check the receiver of the asset transfer was the smart contract
-                    Global.current_application_address() == Gtxn[0].asset_receiver(), # check the reciever of the asset transfer is the smart cotnract
-                    #check the asset is the append drt
-                    appendID == App.globalGet(global_append_asset_id),
-                    #check sender of append drt has opted in to contributor token
-                    contributorOptIn.hasValue(),
-                    #check sender has opted into smart contract
-                    App.optedIn(Txn.accounts[1], Global.current_application_id()),
-                    #ensure royalty fee is zero for the redeeming account
-                    royalty_fee == Int(0),
-                    #ensure hashes are not the same
+                    Txn.sender() == App.globalGet(global_enclave_address), #ensure transaction sender is the smart contract creator
+                    append_exist == Int(0),  #ensure there is not already append DRT created
+                
+                    # ensure hashes are not the same
                     new_hash != App.globalGet(global_data_package_hash),
                     #ensure new hash not nothing
                     new_hash != Bytes(""),
-                    #ensure approved
-                    approved == Int(1),
-                    #ensure asset amount is equal to 1
-                    Gtxn[0].asset_amount() == Int(1),
+                    #ensure added account is creators address
+                    added_account == Global.creator_address(),
+                    #ensure rows added is not zero
+                    init_rows != Int(0),
+                    
+                    #ensure there is not a pending contributor token to transfer
+                    contributor_variables_1 == Int(0),
+                    contributor_variables_2 == Int(0),
+                    contributor_variables_3 == Int(0),
+                    
+                    init == Int(0),
                 )
             ),
-            # add contribution counter in local variable
-            App.localPut(Txn.accounts[1], local_no_times_contributed, (App.localGet(Txn.accounts[1], local_no_times_contributed)+Int(1))),       
-            # add new row average to local
-            App.localPut(Txn.accounts[1],local_g_drt_payment_row_average, App.globalGet(global_drt_payment_row_average)),    
-            # add no of rows contributed
-            App.localPut(Txn.accounts[1],local_rows_contributed, (new_rows + App.localGet(Txn.accounts[1], local_rows_contributed))),
-        
+            #create append DRT
+            #name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, binHash: Expr, note: Expr
+            append_id.store(inner_asset_create_txn(Txn.application_args[3],Txn.application_args[4] ,Txn.application_args[5], DEFAULT_URL , DEFAULT_HASH, DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
+            #store price - int(1000000) = 1 Algo
+            App.globalPut(itoa(append_id.load()),Int(1000000)),
+            #store asset id in global variable
+            App.globalPut(global_append_asset_id,append_id.load()),
+            
+            #create contributor token
+            #store smart contract ID in asset URL field
+            #name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, binHash: Expr, note: Expr
+            contrib_id.store(inner_asset_create_txn(Bytes("Contributor"),Bytes("CONTRIB") ,Bytes("1"),itoa(Global.current_application_id()), DEFAULT_HASH, DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
+            
+            # store newly created asset ID, address, variables in global variables
+            App.globalPut(global_new_contributor, contrib_id.load()),
+            App.globalPut(global_new_contributor_address,Txn.accounts[1]),
+            App.globalPut(global_new_contributor_variables, Concat(Itob(App.globalGet(global_drt_payment_row_average)),Itob(Btoi(Txn.application_args[1])))),
+           
             #update global hash 
             App.globalPut(global_data_package_hash, new_hash),
             #update global row counter
-            App.globalPut(global_dataset_total_rows, (new_rows + App.globalGet(global_dataset_total_rows))),
+            App.globalPut(global_dataset_total_rows, (init_rows + App.globalGet(global_dataset_total_rows))),
 
+            
             Approve(),
         )
 ```
+
+
