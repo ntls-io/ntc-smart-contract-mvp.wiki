@@ -23,32 +23,26 @@ Lets start by defining the constants used in the smart contract app development.
 ```python
 def approval():
     # Stored global variables
-    global_data_package_hash = Bytes("data_package_hash")               # The hash of the data pool
-    global_enclave_address = Bytes("enclave_address")                   # The account of the nautilus wallet   
-    global_contributor_asset_id = Bytes("global_contributor_asset_id")  # Asset ID of contributor token
-    global_append_asset_id = Bytes("global_append_asset_id")            # Asset ID of append token
-    global_drt_counter= Bytes("drt_counter")                            # Counter of available DRTs
-    global_drt_payment_row_average = Bytes("drt_payment_row_average")   # Computational variable for royalty fees
-    global_dataset_total_rows = Bytes("dataset_total_rows")             # Computational variable for royalty fees
-    global_total_fees = Bytes("total_fees")                             # Current total fees available
-    
-    # Stored local variables
-    local_rows_contributed = Bytes("rows_contributed")                  # Computational variable for royalty fees 
-    local_g_drt_payment_row_average = Bytes("g_drt_payment_row_average")# Computational variable for royalty fees
-    local_no_times_contributed = Bytes("no_times_contributed")          # No. times contributed to pool
-    local_royalty_fee = Bytes("royalty_fee")                            #royalty fee owed
+    global_data_package_hash = Bytes("data_package_hash")                   # The hash of the data pool
+    global_enclave_address = Bytes("enclave_address")                       # The account of the nautilus wallet   
+    global_append_asset_id = Bytes("global_append_asset_id")                # Asset ID of append token
+    global_drt_counter= Bytes("drt_counter")                                # Counter of available DRTs
+    global_drt_payment_row_average = Bytes("drt_payment_row_average")       # Computational variable for royalty fees
+    global_dataset_total_rows = Bytes("dataset_total_rows")                 # Computational variable for royalty fees
+    global_total_fees = Bytes("total_fees")                                 # Current total fees available
+    global_new_contributor = Bytes("new_contributor_asset")                 # Outstanding contributor token to be added into box storage
+    global_new_contributor_address = Bytes("new_contributor_address")       # Outstanding contributor token address to be claimed
+    global_new_contributor_variables = Bytes("new_contributor_variables")   # Outstanding contributor token variables to be claimed
+    global_init = Bytes("init_progress")                                    # Smart Contract initialisation progress variable
     
     # Methods
-    op_create_drt = Bytes("create_drt")                                 # Method call
-    op_update_data_package = Bytes("update_data_package")               # Method call
-    op_contributor_append_token = Bytes("contributor_append_token")     # Method call
-    op_creator_contribution = Bytes("add_creator_as_contributor")       # Method call   
+    op_create_drt = Bytes("create_drt")                                 # Method call  
     op_update_drt_price = Bytes("update_drt_price")                     # Method call
     op_buy_drt = Bytes("buy_drt")                                       # Method call
-    op_claim_fees = Bytes("claim_fees")                                 # Method call
     op_append_drt = Bytes("add_data_contributor")                       # Method call
-    op_add_creator_contribution = Bytes("creator_data_validation_add")  # Method call
-    op_log_royalty = Bytes("compute_royalty_fee")                       # Method call
+    op_claim_royalty = Bytes("claim_royalty_contributor")               # Method call
+    op_box_store_transfer = Bytes("box_store_transfer")                 # Method call
+    op_init_contract = Bytes("init_contract")                           # Method call
 
 ```
 
@@ -57,9 +51,8 @@ From the defined list of constants above, we develop the stateful smart contract
 # Check the transaction type and execute the corresponding code
 # 1. If smart contract does not exist it will trigger the initialisation sequence contained in the "init" variable.
 # 2. An Optin transaction is simply approved.
-# 3. If the transaction type is a NoOp transaction, i.e. an Application Call, then it checks the first argument of the call which must be equal to one of the method call variables
-# "op_create_drt", "op_update_data_package", "op_contributor_append_token", "op_creator_contribution", "op_add_creator_contribution","op_update_drt_price", "op_update_drt_price", 
-# "op_buy_drt", "op_claim_fees", "op_append_drt","op_log_royalty".
+# 3. If the transaction type is a NoOp transaction, i.e. an Application Call, then it checks the first argument of the call which must be equal to one of the method call variables:
+# "op_create_drt", "op_update_data_package","op_update_drt_price", "op_box_store_transfer", "op_buy_drt", "op_claim_royalty", "op_append_drt","op_init_contract"
     return program.event(
         init=Seq( 
             [
@@ -79,6 +72,8 @@ From the defined list of constants above, we develop the stateful smart contract
                 App.globalPut(global_dataset_total_rows, Int(0)), 
                 App.globalPut(global_total_fees, Int(0)),
                 App.globalPut(global_data_package_hash, Bytes("")),
+                #init variable
+                App.globalPut(global_init, Int(0)),
                 # Then approve.
                 Approve(), 
             ]
@@ -94,22 +89,6 @@ From the defined list of constants above, we develop the stateful smart contract
                     create_drt(),
                 ],
                 [
-                    Txn.application_args[0] == op_update_data_package,
-                    update_data_package(),
-                ],
-                [
-                    Txn.application_args[0] == op_creator_contribution,
-                    init_add_creator_contribution(Txn.accounts[1], Txn.assets[0]),
-                ],
-                [
-                    Txn.application_args[0] == op_contributor_append_token,
-                    init_create_contributor_append(),
-                ],
-                [
-                    Txn.application_args[0] == op_add_creator_contribution,
-                    add_creator_contribution(),
-                ],
-                [
                     Txn.application_args[0] == op_update_drt_price,
                     update_drt_price(),
                 ],
@@ -118,17 +97,22 @@ From the defined list of constants above, we develop the stateful smart contract
                     buy_drt(),
                 ],
                 [
-                    Txn.application_args[0] == op_claim_fees,
-                    claim_royalty(Txn.sender(), Txn.assets[0]),
-                ],
-                [
                     Txn.application_args[0] == op_append_drt,
                     redeem_append_drt(),
                 ],
                 [
-                    Txn.application_args[0] == op_log_royalty,
-                    store_royalty_fee(Txn.accounts[0])
+                    Txn.application_args[0] == op_box_store_transfer,
+                    contributor_to_box_and_transfer()
                 ],
+                [
+                    Txn.application_args[0] == op_claim_royalty,
+                    claim_royalty_contributor(Txn.sender(), Txn.assets[0])
+                ],
+                [
+                    Txn.application_args[0] == op_init_contract,
+                    init_contract()
+                ],
+                 
             ),
             Reject(),
         ),
@@ -136,25 +120,23 @@ From the defined list of constants above, we develop the stateful smart contract
 ```
 The initialise sequence takes in the enclaves account provided in the accounts array of the transaction and stores it in the global variable. It then initialises all the other global variables specified in the sequence of the "init" variable. All these variables are stored in the global state of the smart contract ( 2 Byte slices and 4 integers). The sequence also ensures, via the `Assert` function that the application call is correct, the length of the arguments is correct and the length of accounts is correct. Upon successful initialisation of the smart contract, an Application ID is returned from the network. This is the unique identifier of the smart contract. All the application calls directed to the smart contract are referenced by its Application ID. 
 
-The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package", "op_contributor_append_token", "op_creator_contribution", "op_add_creator_contribution","op_update_drt_price", "op_buy_drt", "op_claim_fees", "op_append_drt","op_log_royalty". 
+The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package","op_update_drt_price", "op_box_store_transfer", "op_buy_drt", "op_claim_royalty", "op_append_drt","op_init_contract". 
 1. `op_create_drt` Can only be called by the smart contract creator, i.e. the data pool creator, and it is used to create a DRT.
 2. `op_update_data_package` Can only be called by the enclave and it is used to updated the hash of the data pool. 
-3. `op_contributor_append_token` Can only be called by the smart contract creator, and this method creates the append and contributor tokens.
-4. `op_add_creator_contribution` Can only be called by the enclave, and this method adds additional data from the smart contract creator. 
-5. `op_creator_contribution` This is called upon initialisation of the smart contract, this is to specify the first data contribution of the smart contract creator.
-6. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
-7. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
-8. `op_claim_fees` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract.
-9. `op_append_drt` This method is called in a group transaction from enclaves account when a user who has bought the Append DRT wants to redeem the drt in exchange for becoming a data contributor.  
-10. `op_log_royalty` This method is called by anyone who is a data contributor to log the current royalty fee owed to them in their local variables. 
+3. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
+4. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
+5. `op_claim_royalty` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract. To claim their fees, the contributor needs to hold the contributor token representing their data contribution in their account. 
+6. `op_append_drt` This method is called in a group transaction from enclaves account when a user who has bought the Append DRT wants to redeem the drt in exchange for becoming a data contributor.  
+7. `op_init_contract` This method is called during the smart contracts creation and the smart contracts functionality is paused until this function has successfully complete. 
+8. "op_box_store_transfer" This method is called by the data contributor to claim their contributor token for the data contribution to the pool. 
 
 Note that all other undefined requests are rejected.
 
-Before going through these 10 methods, first, let’s define the subroutines (inner functions) of the smart contract.
+Before going through these 8 methods, first, let’s define the subroutines (inner functions) of the smart contract.
 
 ## 3. Subroutines
 
-This sections explains the 16 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 10 methods defined above. However, some functions are seen as helper functions to the 10 methods outlined above. There are 6 helper functions and 10 method functions. The 6 helper functions are detailed first followed by the 10 method functions.
+This sections explains the 13 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 8 methods defined above. However, some functions are seen as helper functions to the 8 methods outlined above. There are 6 helper functions and 7 method functions. The 6 helper functions are detailed first followed by the 7 method functions.
 
 To understand some of the functions below the distinction of "inner transactions" must be understood. On Algorand, any account can transact between any other account. For smart contracts to interact with other accounts on the network i.e. for them to send transactions to the network from inside their logic, they need to have an account address. Therefore, smart contracts have both an Application ID and an Application Account. When calling the smart contract to initiate its logic, you would call the application ID, however when sending the smart contract funds, you would send it to the application account. Furthermore, if a smart contract is to send an external account any funds they will sign the transaction with their application account and send the funds.
 Therefore, inner transactions give the ability for smart contracts to issue a transaction from within their logic, i.e. sign a transaction to pay an account x amount of royalties, or sign a transaction to call another smart contract.
@@ -189,60 +171,46 @@ Therefore, inner transactions give the ability for smart contracts to issue a tr
     @Subroutine(TealType.uint64)
     def compute_global_drt_payment_row_average(g_n__1: Expr, l_n: Expr, v_n: Expr)
     ```
-6. This helper subroutine computes the royalty fee of a data contributor.
+6. This helper subroutine computes the royalty fee of a data contributor in possession of a contributor token.
     ```python
     @Subroutine(TealType.uint64)
-    def compute_royalty_fee(acc: Expr)
+    def compute_royalty_box(acc: Expr)
     ```
-7. This method subroutine updates the hash of the data pool stored in the global variable `global_data_package_hash`.
+7. This method subroutine is to store the new contributor token in the box storage and claim the contributor token. 
    ```python
    @Subroutine(TealType.none)
-    def update_data_package()
+    def contributor_to_box_and_transfer()
    ```
 8. This method subroutine starts the creation of a DRT. 
    ```python
    @Subroutine(TealType.none)
     def create_drt()
    ```
-9. This method subroutine is part of the initialisation of the smart contract and creates the contributor and append tokens for this application.
-   ```python
-    @Subroutine(TealType.none)
-    def init_create_contributor_append():
    ```
-10. This method subroutine starts the method for adding a new data pool contributor form the redemption of the Append DRT asset.
+9. This method subroutine starts the method for adding a new data pool contributor form the redemption of the Append DRT asset.
    ```python
  @Subroutine(TealType.none)
     def redeem_append_drt():
    ```
-11. This method subroutine updates the price of a DRT that is stored in the global variables.  
+10. This method subroutine updates the price of a DRT that is stored in the global variables.  
    ```python
    @Subroutine(TealType.none)
-    def update_drt_price()
+    def update_drt_price():
    ```
-12. This method subroutine starts the method for a data contributor to claim their royalty fees.
+11. This method subroutine starts the method for a data contributor to claim their royalty fees.
     ```python
     @Subroutine(TealType.none)
-    def claim_royalty(account: Expr, asset_id: Expr)
+    def claim_royalty_contributor(account: Expr, asset_id: Expr):
     ```
-13. This method subroutine starts the method for a user wanting to purchase a DRT.
+12. This method subroutine starts the method for a user wanting to purchase a DRT.
     ```python
     @Subroutine(TealType.none)
     def buy_drt()
     ```
-14. This method subroutine is part of the initialisation of the smart contract and adds the creators initial data contribution to the application.
+13. This method subroutine is part of the initialisation of the smart contract.
     ```python
     @Subroutine(TealType.none)
-    def init_add_creator_contribution(added_account: Expr, asset_id: Expr):)
-    ```
-15. This method subroutine starts the method for when the smart contract creator wants to add additional data.
-    ```python
-    @Subroutine(TealType.none)
-    def add_creator_contribution():
-    ```
-15. This method subroutine starts the method for storing the current royalty fee owed in the data contributors account.
-    ```python
-    @Subroutine(TealType.none)
-    def store_royalty_fee(acc: Expr):
+    def init_contract():
     ```
    
 
@@ -370,46 +338,92 @@ $l(1,k)$ = the value of g(1) when the data pool joins, updated also if D_k cashe
 
 $l(2,k)$ = the length in rows of this dataset
 
-We store in the global variable `global_drt_payment_row_average` $g(1,n)$ the average payment per row, every time a DRT is purchased. When a data contributor adds data to the data pool, we capture the current value of `global_drt_payment_row_average` at the time of joining the pool and the length of rows contributed in the local account variables, `local_g_drt_payment_row_average` $l(1,k)$ and `local_rows_contributed` $l(2,k)$, of the data contributor.
+We store in the global variable `global_drt_payment_row_average` $g(1,n)$ the average payment per row, every time a DRT is purchased. When a data contributor adds data to the data pool, we capture the current value of `global_drt_payment_row_average` at the time of joining the pool and the length of rows contributed in the box storage of the smart contract, `local_g_drt_payment_row_average` $l(1,k)$ and `local_rows_contributed` $l(2,k)$, of the data contributor.
 
 When a data owner wants to claim their fees and cash out, their payment is the length of their dataset times the average payment per row, minus the average payment per row when they joined.
-Note: after the data contributor has claimed their fees, their local `local_g_drt_payment_row_average` variable resets to the current global `global_drt_payment_row_average` at the time the fees have been successfully claimed. 
+Note: after the data contributor has claimed their fees, the `local_g_drt_payment_row_average` variable resets to the current global `global_drt_payment_row_average` at the time the fees have been successfully claimed. 
 
 ```python
     @Subroutine(TealType.uint64)
-    def compute_royalty_fee(acc: Expr):
-        l_size = App.localGet(acc, local_rows_contributed)
-        l_average = App.localGet(acc, local_g_drt_payment_row_average)
+    def compute_royalty_box(asset: Expr):
+        # l_size = App.localGet(acc, local_rows_contributed)
+        # l_average = App.localGet(acc, local_g_drt_payment_row_average)
+        asset_id = asset
+        
+        l_size = ScratchVar()
+        l_average = ScratchVar()
+         
         g_average = App.globalGet(global_drt_payment_row_average)
+        royalty_fee = ScratchVar()
         return Seq(
-            Return (l_size*(g_average - l_average))
-        )
+            contents := App.box_get(itoa(asset_id)),
+            
+            l_average.store(ExtractUint64(contents.value(), Int(0))),
+            l_size.store(ExtractUint64(contents.value(), Int(8))),
+            
+            royalty_fee.store(l_size.load()*(g_average - l_average.load())),
+            App.globalPut(Bytes("royalty_fee"),royalty_fee.load()),
+            Return (royalty_fee.load())
+        ) 
 ```
 ## 3.2 Subroutine Methods
-### 3.2.1 Update Data Package Hash Method
-This method makes use of the subroutine `update_data_package` to update the current hash of the data pool stored in the `global_data_package_hash` variable with the new incoming has provided in the arguments of the transaction. This subroutine ensures the default transaction checks contained in the `defaultTransactionChecks` function and that the sender of the transaction is the enclave, and that there is the correct amount of arguments presented in the transaction.
+### 3.2.1 Claim contributor token and store in box storage
+This method makes use of the subroutine `contributor_to_box_and_transfer` to claim the newly created contributor token representing the most recent data contribution and store the tokens variables in the box storage of the smart contract. This subroutine ensures the default transaction checks contained in the `defaultTransactionChecks` function and that the sender of the transaction is the most recent data contributor, and that the right contributor token is being sent to the correct contributor address.
 ```python
 @Subroutine(TealType.none)
-    def update_data_package():
-        return Seq(
-            #basic sanity checks
-            defaultTransactionChecks(Int(0)),
-            program.check_self(
-                group_size=Int(1), #require the fee of this input transaction to cover the fee of the inner tranaction
-                group_index=Int(0),
-            ),
+    def contributor_to_box_and_transfer():
+        #store senders asset holdings of contributor token to check for opting in 
+        contributorOptIn = AssetHolding.balance(Txn.sender(), App.globalGet(global_new_contributor))
+        
+        #grab contributor global details
+        new_contributor_account = App.globalGet(global_new_contributor_address)
+        new_contributor_asset = App.globalGet(global_new_contributor)
+        new_contributor_variables = App.globalGet(global_new_contributor_variables)
+        
+        init = App.globalGet(global_init)
+        return Seq(     
+        #basic sanity checks
+            defaultTransactionChecks(Int(0)),  # Perform default transaction checks
             program.check_rekey_zero(1),
+            contributorOptIn,
             Assert(
                 And(
-                    #ensure the transaction sender is the nautilus wallet address
-                    Txn.sender() == App.globalGet(global_enclave_address),
-                    #ensure there is atleast 2 arguments
-                    Txn.application_args.length() == Int(2), 
+
+                    #check the sender is equal to the account who sent the append drt and wants to be a contributor
+                    Txn.sender() == new_contributor_account,
+                    #check sender has opted in to contributor token
+                    contributorOptIn.hasValue(),
+                    #ensure contributor vareiables are not zero
+                    new_contributor_account != Bytes(""),
+                    #ensure contributor vareiables are not zero
+                    new_contributor_asset != Int(0),
+                    #ensure contributor vareiables are not zero
+                    new_contributor_variables != Bytes(""),
+                    #ensure asset references is the new_contributor_asset
+                    Txn.assets[0] == new_contributor_asset,
+                
                 )
             ),
-            #update data package to new hash
-            App.globalPut(global_data_package_hash, Txn.application_args[1]),
-
+            #end initialisation if its the first contribution
+            If(init == Int(0))
+            .Then(
+                App.globalPut(global_init, Int(1))
+            ),
+         
+            #store asset in box storage with variables
+            #by referencing the correct box name in the box array of the transaction and by only using
+            # the global variable holding the asset ID, we inherently check that the correct
+            # box reference is being used as the name for the box storage
+            App.box_put(itoa(new_contributor_asset),new_contributor_variables ),
+            
+            #transfer asset
+            inner_asset_transfer_txn(Txn.assets[0], Int(1), Txn.sender()),
+            
+            #delete global variables
+            App.globalDel(global_new_contributor),
+            App.globalDel(global_new_contributor_address),
+            App.globalDel(global_new_contributor_variables),
+            
             Approve(),
         )
 ```
