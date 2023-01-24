@@ -910,61 +910,244 @@ Following this, the function triggers the `inner_asset_create_txn` function to c
             Approve(),
         )
 ```
-### 3.2.8 Claim Fees Method
-This method is triggers the `claim_royalty_contributor` subroutine when a smart contract creator adds the "claim_royalty_contributor" instruction to the first argument of the application call.  
-This method requires that a user has been successfully added as a data contributor. The contributor asset ID is added in the foreign-assets array of the application call arguments.
+### 3.2.8 DRT to box storage method
+This is the second part in the process for the creation of a DRT. The method triggers the `drt_to_box` subroutine when a smart contract creator adds the "drt_to_box" instruction to the first argument of the application call.  
+This method requires that a DRT has recently been created by the smart contract creator. 
 
 The function performs a serious of checks to ensure the correct royalty fees are paid to the correct data contributor.
 * default transaction checks for both transactions
-* ensures that the provided asset ID is the same asset ID stored in box storage.
-* check the application caller owns the data contributor token
-* checks the correct length of the application call arguments
-* computes the royalty fee and checks that it is greater than zero
-* checks the computed royalty fee is less than the current total fees recorded in the global `global_total_fees` variable
+* ensures that the provided asset ID is the same asset ID temporarily stored in the global variables.
+* check the application caller is the smart contract creator
+* checks the supply and the exchange rate of the DRT is not zero
+* checks tDRT exists in the account of the smart contract
 
-Following this, the function triggers the `inner_sendpayment` function to send payment from the smart contract to the royalty fee receiver. The variables `local_g_drt_payment_row_average` of the contributor token are reset to the current value of the global `global_drt_payment_row_average` and the global `global_total_fees` is updated by subtracting the royalty fee payment amount. 
+Following this, the function transfers the DRTs variables into the box storage of the smart contract. The name of the box is unique and is the concatenation of the assetID and the smart contract address. Finally the temporary global variables holding the DRTs data are deleted. 
 
 ```python
- @Subroutine(TealType.none)
-    def claim_royalty_contributor(account: Expr, asset_id: Expr):
-        accountAssetBalance = AssetHolding.balance(account, asset_id)
-        royalty_fee = compute_royalty_box(asset_id)
-        fees_change = ScratchVar()
+  @Subroutine(TealType.none)
+    def drt_to_box(asset_id: Expr):
+        
+        drt_variables = App.globalGet(itoa(asset_id))
+        supply = ExtractUint64(drt_variables,Int(8))
+        exchange_rate = ExtractUint64(drt_variables,Int(0))
+        drt_exists_in_account = AssetHolding.balance(Global.current_application_address(), asset_id)
+        drt_box_name = Concat(Itob(Txn.assets[0]),Global.current_application_address())
+        
+        init = App.globalGet(global_init)
+        return Seq(     
+        drt_exists_in_account,
+        #basic sanity checks
+            defaultTransactionChecks(Int(0)),  # Perform default transaction checks
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    #check the sender is equal to the account who sent the append drt and wants to be a contributor
+                    Txn.sender() == Global.creator_address(),
+                    #ensure drt was properly created
+                    supply != Int(0),
+                    exchange_rate != Int(0),
+                    drt_exists_in_account.value() == supply,
+
+                    init == Int(1),
+                )
+            ),
+            
+            App.box_put(drt_box_name, drt_variables),
+            
+            App.globalDel(itoa(asset_id)),
+            Approve()
+        )
+
+```
+### 3.2.9 Change Ownership of DRT method
+This method triggers the `drt_ownership_change` subroutine when a smart contract creator adds the "drt_owner_change" instruction to the first argument of the application call. The purpose of this method is to create a new registered owner of a DRT that is bought and traded on the secondary market. This application call falls part of a group transaction to ensure the registered owner of the new DRT is correct. 
+The group transaction consists of 4 transactions:
+1. An asset transfer instruction to transfer the asset from the current owner to the buyer
+2. A payment transaction to pay the agreed price of the DRT from the buyer to the current owner
+3. A payment transaction from the buyer to the smart contract to account for the royalty fees of registering their ownership of the DRT
+4. An application call to the smart contract from the buyer to register the new ownership of the DRT. 
+
+This method will only be triggered if the previous 3 transactions are successful. This ensures that we can keep track of DRTs traded on the secondary market.
+
+The function performs a serious of checks to ensure the new owner is registered correctly.
+* default transaction checks for both transactions
+* ensures that the seller of the DRT is currently registered in the box storage of the smart contract
+* check the application caller is the buyer of the asset
+* checks the application caller has paid the right amount of fees to the smart contract (5% of traded price)
+
+Following this, the function changes the current supply of the seller and creates a new registration of the new DRT owner in the box storage along with how many of the DRTs were bought. 
+
+```python
+  @Subroutine(TealType.none)
+    def drt_ownership_change():
+        #transaction 1 transfer asset values
+        assetTraded = Gtxn[0].xfer_asset() #asset id
+        assetReceiver = Gtxn[0].asset_receiver() #account_encalve
+        assetSender = Gtxn[0].sender() #account_2
+        asset_creator = AssetParam.creator(Gtxn[0].xfer_asset()) #account_app
+        assetAmountBought = Gtxn[0].asset_amount() #asset amount
+        
+        #transaction 2 payment values
+        paymentAmount = Gtxn[1].amount() #traded amount
+        paymentReceiver = Gtxn[1].receiver() # account_2
+        paymentSender = Gtxn[1].sender() #account_enclave
+        
+        #trnasction 3 fees values 
+        ownershipFees = Gtxn[2].amount() # 5% of paymentAMount
+        feesReceiver = Gtxn[2].receiver() # Account_app
+        feesSender = Gtxn[2].sender() #account_enclave
+        
+        #transaction 4 drt ownership change values
+        newOwner = Gtxn[3].sender() #account_enclave
+        asset_id = Gtxn[3].assets[0] # asset_id
+
+        current_drt_box_name = Concat(Itob(assetTraded), Gtxn[0].sender()) #assetid + account_2
+        current_owner_supply = ScratchVar()
+        current_owner_new_supply = ScratchVar()
+        new_owner_box_name = Concat(Itob(assetTraded), Gtxn[3].sender())
+
         
         init = App.globalGet(global_init)
         return Seq(
-            accountAssetBalance,
+            #this function checks that the current DRT exists and that the sender of the DRT is the owner
+            current_drt_variables := App.box_get(current_drt_box_name),
+            current_owner_supply.store(ExtractUint64(current_drt_variables.value(),Int(0))),
+            asset_creator,
             #basic santiy checks
             defaultTransactionChecks(Int(0)),
             program.check_self(
-                group_size=Int(1), #ensure 1 transaction
+                group_size=Int(4), #ensure 1 transaction
                 group_index=Int(0),
             ),
             program.check_rekey_zero(1),
             Assert(
                 And(
-                    #check that the recevier of the token has opted in and has a balance of 1 contributor token
-                    accountAssetBalance.hasValue(),
-                    accountAssetBalance.value() == Int(1),
-                    #ensure the correct amount of arguments
-                    Txn.application_args.length() == Int(1), 
-                    #ensure royalty fee is greater than zero
-                    royalty_fee > Int(0),
-                    #ensure royalty fee is less than or equal to the total
-                    App.globalGet(global_total_fees) >= royalty_fee,
-                    
+                    # check assett traded is the same asset to update
+                    assetTraded == asset_id,
+                    # check new owner is equal to asset receiver
+                    newOwner == assetReceiver,
+                    # check the asset sender is equal to the payment receiver
+                    assetSender == paymentReceiver,
+                    #chek the payment sender is equal to the asset receiver
+                    paymentSender == assetReceiver,
+                    # fees sender is equal to the asset receiver
+                    feesSender == newOwner,
+                    # fees receiver is equal to the smart contract global address
+                    feesReceiver == Global.current_application_address(),
+                    #check the asset being sent's creator is the application address
+                    asset_creator.value() == Global.current_application_address(),
+                    # check that they are paying 5% of traded value to smart contract
+                    ownershipFees == Div(paymentAmount*Int(5),Int(100)),
+   
                     init != Int(0),
                 )
             ),
-            fees_change.store(royalty_fee),
-            #transfer the amount
-            inner_sendPayment(Txn.sender(), royalty_fee),
-            #reset the box variables for contributor token ( as if the user has just conrtibuted )
-            App.box_replace(itoa(asset_id), Int(0), Itob(App.globalGet(global_drt_payment_row_average))),
-            #minus fee payout from total fees collected
-            App.globalPut(global_total_fees, (App.globalGet(global_total_fees) - fees_change.load())),
+            
+            #change current supply of previous owner
+            current_owner_new_supply.store(current_owner_supply.load() - assetAmountBought),
+            #update existing supply of previous owner
+            App.box_replace(current_drt_box_name, Int(0), Itob(current_owner_new_supply.load())),                
+                             
+            #then register new ownership in box storage
+            App.box_put(new_owner_box_name, Itob(assetAmountBought)),
+            
+            # add fee payout from total fees collected
+            App.globalPut(global_total_fees, (App.globalGet(global_total_fees) + ownershipFees)),
     
             Approve(),
-        ) 
+        )  
 ```
+### 3.2.10 Contributor Ownership Change method
+This method triggers the `contributor_ownership_change` subroutine when a smart contract creator adds the "contributor_owner_change" instruction to the first argument of the application call. The purpose of this method is to update the current registered owner of the contributor token to the new buyer of the contributor token that has been traded on the secondary market. 
+This application call follow the same steps as the "Change Ownership DRT method", and falls part of a group transaction to ensure the correct registration of the new owner of the contributor token. 
+The group transaction consists of 4 transactions:
+1. An asset transfer instruction to transfer the token from the current owner to the buyer
+2. A payment transaction to pay the agreed price of the contributor from the buyer to the current owner
+3. A payment transaction from the buyer to the smart contract to account for the royalty fees of registering their ownership of the contributor token
+4. An application call to the smart contract from the buyer to register the new ownership of the contributor. 
+
+This method will only be triggered if the previous 3 transactions are successful. This ensures that we can keep track of contributor tokens traded on the secondary market.
+
+The function performs a serious of checks to ensure the new owner is registered correctly.
+* default transaction checks for both transactions
+* ensures that the seller of the contributor is currently registered as the owner in the box storage of the smart contract
+* check the application caller is the buyer of the asset
+* checks the application caller has paid the right amount of fees to the smart contract (5% of traded price)
+
+Following this, the function replaces the sellers address as the owner of the contributor token to the buyers address in the box storage. 
+
+```python
+  @Subroutine(TealType.none)
+    def contributor_ownership_change():
+        #transaction 1 transfer asset values
+        contributorTraded = Gtxn[0].xfer_asset() #asset id
+        contributorReceiver = Gtxn[0].asset_receiver() #account_encalve
+        contributorSender = Gtxn[0].sender() #account_2
+        contributor_creator = AssetParam.creator(Gtxn[0].xfer_asset()) #account_app
+        contributorAmountBought = Gtxn[0].asset_amount() #asset amount
+        
+        #transaction 2 payment values
+        paymentAmount = Gtxn[1].amount() #traded amount
+        paymentReceiver = Gtxn[1].receiver() # account_2
+        paymentSender = Gtxn[1].sender() #account_enclave
+        
+        #trnasction 3 fees values 
+        ownershipFees = Gtxn[2].amount() # 5% of paymentAMount
+        feesReceiver = Gtxn[2].receiver() # Account_app
+        feesSender = Gtxn[2].sender() #account_enclave
+        
+        #transaction 4 drt ownership change values
+        newContributor = Gtxn[3].sender() #account_enclave
+        contributor_id = Gtxn[3].assets[0] # asset_id
+
+        contributor_box_name = itoa(contributorTraded) #assetid + account_2
+        contributor_owner = ScratchVar()
+        init = App.globalGet(global_init)
+        return Seq(
+            #this function checks that the current contributor token exists
+            contributor_owner.store(App.box_extract(contributor_box_name, Int(16), Int(32))),
+            contributor_creator,
+            #basic santiy checks
+            defaultTransactionChecks(Int(0)),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    # check contributort traded is the same contributor to update
+                    contributorTraded == contributor_id,
+                    # check new owner is equal to contributor receiver
+                    newContributor == contributorReceiver,
+                    # check the contributor sender is equal to the payment receiver
+                    contributorSender == paymentReceiver,
+                    # #chek the payment sender is equal to the contributor receiver
+                    paymentSender == contributorReceiver,
+                    # # fees sender is equal to the contributor receiver
+                    feesSender == newContributor,
+                    # # fees receiver is equal to the smart contract global address
+                    feesReceiver == Global.current_application_address(),
+                    #check the contributor being sent's creator is the application address
+                    contributor_creator.value() == Global.current_application_address(),
+                    # check that they are paying 5% of traded value to smart contract
+                    ownershipFees == Div(paymentAmount*Int(5),Int(100)),
+                    
+                    #current contributor owner equals to asset sender
+                    contributor_owner.load() == contributorSender,
+   
+                    init != Int(0),
+                )
+            ),
+            
+            App.globalPut(Bytes("contributor_ID"),  Gtxn[0].xfer_asset()),
+        
+            #update existing contrinutor owner with new owner
+            App.box_replace(contributor_box_name, Int(16), newContributor),    
+            
+            App.globalPut(Bytes("new_contributor"), App.box_extract(contributor_box_name, Int(16), Int(32))),    
+            
+            # add fee payout from total fees collected
+            App.globalPut(global_total_fees, (App.globalGet(global_total_fees) + ownershipFees)),
+    
+            Approve(),
+        )  
+```
+
 
