@@ -22,7 +22,7 @@ In this explanation we assume that the user who uploaded a dataset and created a
 Lets start by defining the constants used in the smart contract app development.
 ```python
 def approval():
-    # Stored global variables
+     # Stored global variables
     global_data_package_hash = Bytes("data_package_hash")                   # The hash of the data pool
     global_enclave_address = Bytes("enclave_address")                       # The account of the nautilus wallet   
     global_append_asset_id = Bytes("global_append_asset_id")                # Asset ID of append token
@@ -43,6 +43,9 @@ def approval():
     op_claim_royalty = Bytes("claim_royalty_contributor")               # Method call
     op_box_store_transfer = Bytes("box_store_transfer")                 # Method call
     op_init_contract = Bytes("init_contract")                           # Method call
+    op_drt_ownership_change = Bytes("drt_owner_change")                 # Method call
+    op_drt_to_box = Bytes("drt_to_box")                                 # Method Call 
+    op_con_ownership_change = Bytes("contributor_owner_change")         # Method Call
 
 ```
 
@@ -52,7 +55,7 @@ From the defined list of constants above, we develop the stateful smart contract
 # 1. If smart contract does not exist it will trigger the initialisation sequence contained in the "init" variable.
 # 2. An Optin transaction is simply approved.
 # 3. If the transaction type is a NoOp transaction, i.e. an Application Call, then it checks the first argument of the call which must be equal to one of the method call variables:
-# "op_create_drt", "op_update_data_package","op_update_drt_price", "op_box_store_transfer", "op_buy_drt", "op_claim_royalty", "op_append_drt","op_init_contract"
+# "op_create_drt", "op_update_data_package","op_update_drt_price", "op_box_store_transfer", "op_buy_drt", "op_claim_royalty", "op_append_drt","op_init_contract", "op_drt_ownership_change", "op_drt_to_box", "op_con_ownership_change".
     return program.event(
         init=Seq( 
             [
@@ -112,6 +115,19 @@ From the defined list of constants above, we develop the stateful smart contract
                     Txn.application_args[0] == op_init_contract,
                     init_contract()
                 ],
+                 [
+                    Txn.application_args[0] == op_drt_ownership_change,
+                    drt_ownership_change()
+                ],
+                [
+                    Txn.application_args[0] == op_drt_to_box,
+                    drt_to_box(Txn.assets[0])
+                ],
+                [
+                    Txn.application_args[0] == op_con_ownership_change,
+                    contributor_ownership_change()
+                ],
+               
                  
             ),
             Reject(),
@@ -122,21 +138,23 @@ The initialise sequence takes in the enclaves account provided in the accounts a
 
 The NoOp application call uses a conditional statement to check which action the user wants to perform. The first argument of the application call found in `application_args` determines the action. The accepted values are "op_create_drt", "op_update_data_package","op_update_drt_price", "op_box_store_transfer", "op_buy_drt", "op_claim_royalty", "op_append_drt","op_init_contract". 
 1. `op_create_drt` Can only be called by the smart contract creator, i.e. the data pool creator, and it is used to create a DRT.
-2. `op_update_data_package` Can only be called by the enclave and it is used to updated the hash of the data pool. 
-3. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
-4. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
-5. `op_claim_royalty` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract. To claim their fees, the contributor needs to hold the contributor token representing their data contribution in their account. 
-6. `op_append_drt` This method is called in a group transaction from enclaves account when a user who has bought the Append DRT wants to redeem the drt in exchange for becoming a data contributor.  
-7. `op_init_contract` This method is called during the smart contracts creation and the smart contracts functionality is paused until this function has successfully complete. 
-8. "op_box_store_transfer" This method is called by the data contributor to claim their contributor token for the data contribution to the pool. 
+2. `op_update_drt_price` This method is called by the smart contract creator when they want to update the price in Algos of a created DRT.
+3. `op_buy_drt` This method is called by anyone when a user wants to purchase a DRT from the smart contract. 
+4. `op_claim_royalty` This method only applies to all data contributors (including the data creator) who want to claim their individual fees owed to them for the sale of DRTs bought from the smart contract. To claim their fees, the contributor needs to hold the contributor token representing their data contribution in their account. 
+5. `op_append_drt` This method is called in a group transaction from enclaves account when a user who has bought the Append DRT wants to redeem the drt in exchange for becoming a data contributor.  
+6. `op_init_contract` This method is called during the smart contracts creation and the smart contracts functionality is paused until this function has successfully complete. 
+7. "op_box_store_transfer" This method is called by the data contributor to claim their contributor token for the data contribution to the pool.
+8. "op_drt_ownership_change" This method is called by the buyer of a DRT on the secondary market in order to change the registered owner of the DRT. 
+9. "op_drt_to_box" This method is called in directly after a DRT has been created and is part of the DRT "creation" process. This method transfers the DRTs variables to box storage. 
+10. "op_con_ownership_change" This method is called by the buyer of a contributor token on the secondary market in order to change the registered owner of the contributor. 
 
 Note that all other undefined requests are rejected.
 
-Before going through these 8 methods, first, let’s define the subroutines (inner functions) of the smart contract.
+Before going through these 10 methods, first, let’s define the subroutines (inner functions) of the smart contract.
 
 ## 3. Subroutines
 
-This sections explains the 13 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 8 methods defined above. However, some functions are seen as helper functions to the 8 methods outlined above. There are 6 helper functions and 7 method functions. The 6 helper functions are detailed first followed by the 7 method functions.
+This sections explains the 16 subroutines that appear in the smart contract code. Subroutines are PyTeals way of building functions within a smart contract. Each subroutine plays a role in the 10 methods defined above. However, some functions are seen as helper functions to the 10 methods outlined above. There are 6 helper functions and 10 method functions. The 6 helper functions are detailed first followed by the 10 method functions.
 
 To understand some of the functions below the distinction of "inner transactions" must be understood. On Algorand, any account can transact between any other account. For smart contracts to interact with other accounts on the network i.e. for them to send transactions to the network from inside their logic, they need to have an account address. Therefore, smart contracts have both an Application ID and an Application Account. When calling the smart contract to initiate its logic, you would call the application ID, however when sending the smart contract funds, you would send it to the application account. Furthermore, if a smart contract is to send an external account any funds they will sign the transaction with their application account and send the funds.
 Therefore, inner transactions give the ability for smart contracts to issue a transaction from within their logic, i.e. sign a transaction to pay an account x amount of royalties, or sign a transaction to call another smart contract.
@@ -211,7 +229,22 @@ Therefore, inner transactions give the ability for smart contracts to issue a tr
     @Subroutine(TealType.none)
     def init_contract():
     ```
-   
+14. This method subroutine is part of the create DRT process and it is used to store the DRT in box storage.
+    ```python
+    @Subroutine(TealType.none)
+    def drt_to_box(asset_id: Expr):
+    ```
+15. This method subroutine is called when a DRT is sold in the secondary market and the buyer wants to register their ownership of the DRT.
+    ```python
+    @Subroutine(TealType.none)
+    def drt_ownership_change():
+    ```
+16. This method subroutine is called when a Contributor token is sold in the secondary market and the buyer wants to register their ownership of the contributor.
+    ```python
+    @Subroutine(TealType.none)
+    def contributor_ownership_change():
+    ```
+
 
 ## 3.1 Helper Subroutine Functions
 ### 3.1.1 defaultTransactionChecks
@@ -345,8 +378,6 @@ Note: after the data contributor has claimed their fees, the `local_g_drt_paymen
 ```python
     @Subroutine(TealType.uint64)
     def compute_royalty_box(asset: Expr):
-        # l_size = App.localGet(acc, local_rows_contributed)
-        # l_average = App.localGet(acc, local_g_drt_payment_row_average)
         asset_id = asset
         
         l_size = ScratchVar()
@@ -369,12 +400,12 @@ Note: after the data contributor has claimed their fees, the `local_g_drt_paymen
 ### 3.2.1 Claim contributor token and store in box storage
 This method makes use of the subroutine `contributor_to_box_and_transfer` to claim the newly created contributor token representing the most recent data contribution and store the tokens variables in the box storage of the smart contract. This subroutine ensures the default transaction checks contained in the `defaultTransactionChecks` function and that the sender of the transaction is the most recent data contributor, and that the right contributor token is being sent to the correct contributor address.
 ```python
-@Subroutine(TealType.none)
+ @Subroutine(TealType.none)
     def contributor_to_box_and_transfer():
-        #store senders asset holdings of contributor token to check for opting in 
+        # store senders asset holdings of contributor token to check for opting in 
         contributorOptIn = AssetHolding.balance(Txn.sender(), App.globalGet(global_new_contributor))
         
-        #grab contributor global details
+        # grab contributor global details
         new_contributor_account = App.globalGet(global_new_contributor_address)
         new_contributor_asset = App.globalGet(global_new_contributor)
         new_contributor_variables = App.globalGet(global_new_contributor_variables)
@@ -388,32 +419,33 @@ This method makes use of the subroutine `contributor_to_box_and_transfer` to cla
             Assert(
                 And(
 
-                    #check the sender is equal to the account who sent the append drt and wants to be a contributor
+                    # check the sender is equal to the account who sent the append drt and wants to be a contributor
                     Txn.sender() == new_contributor_account,
-                    #check sender has opted in to contributor token
+                    # check sender has opted in to contributor token
                     contributorOptIn.hasValue(),
-                    #ensure contributor vareiables are not zero
+                    # ensure contributor vareiables are not zero
                     new_contributor_account != Bytes(""),
-                    #ensure contributor vareiables are not zero
+                    # ensure contributor vareiables are not zero
                     new_contributor_asset != Int(0),
-                    #ensure contributor vareiables are not zero
+                    # ensure contributor vareiables are not zero
                     new_contributor_variables != Bytes(""),
-                    #ensure asset references is the new_contributor_asset
+                    # ensure asset references is the new_contributor_asset
                     Txn.assets[0] == new_contributor_asset,
                 
                 )
             ),
-            #end initialisation if its the first contribution
+            # end initialisation if its the first contribution
             If(init == Int(0))
             .Then(
                 App.globalPut(global_init, Int(1))
             ),
          
-            #store asset in box storage with variables
-            #by referencing the correct box name in the box array of the transaction and by only using
+            # store asset in box storage with variables
+            # by referencing the correct box name in the box array of the transaction and by only using
             # the global variable holding the asset ID, we inherently check that the correct
             # box reference is being used as the name for the box storage
-            App.box_put(itoa(new_contributor_asset),new_contributor_variables ),
+            App.box_put(itoa(new_contributor_asset),new_contributor_variables),
+            
             
             #transfer asset
             inner_asset_transfer_txn(Txn.assets[0], Int(1), Txn.sender()),
@@ -427,56 +459,60 @@ This method makes use of the subroutine `contributor_to_box_and_transfer` to cla
         )
 ```
 ### 3.2.2 Create DRT Method
-This method is triggers the `create_drt` subroutine when smart contract creator adds the "create_drt" instruction to the first argument of the application call. The function performs a serious of checks to ensure the correct creation of a DRT. 
+To create a DRT, there is a two step process. The first part of the process is to trigger the `create_drt` subroutine when smart contract creator adds the "create_drt" instruction to the first argument of the application call. The function performs a serious of checks to ensure the correct creation of a DRT. 
 * default transaction checks
-* ensures that the only the smart contract creator can create a DRT
-* there are less than 50 DRTs created 
+* ensures that the only the smart contract creator can create a DRT 
 * there are the correct amount of arguments provided in the application call.
 * ensures that the creator has contributed data, i.e. there is data to create a DRT from.
 
-Following this, the function makes use of the `inner_asset_create_txn` to create the DRT (ASA), providing it with 5 arguments (DRT name, DRT unit name, supply, url of DRT, hash of binary ,note ). The asset ID of the DRT is captured from this function and stored in the global variable of the smart contract. This is done to keep a record of the exchange price in Algos for the newly created DRT. The exchange price, name of DRT, total supply to create, url of binary, and note are supplied in the application call arguments array. Finally the transaction increases the global counter of DRTs created.  
+Following this, the function makes use of the `inner_asset_create_txn` to create the DRT (ASA), providing it with 5 arguments (DRT name, DRT unit name, supply, url of DRT, hash of binary ,note ). The asset ID of the DRT is captured from this function and is temporarily stored in the global variables of the smart contract. The information stored in the DRT global variables are the exchange rate and supply. These variables are stored in fixed length bytes ready to be transferred to the smart contracts box storage.
+
+For this transaction, the exchange price, name of DRT, total supply to create, url of binary, and note are supplied in the application call arguments array. Finally the transaction increases the global counter of DRTs created.  
 
 ```python
 @Subroutine(TealType.none)
     def create_drt():
         asset_id = ScratchVar()
-        exchange_rate=ScratchVar()
-        creator_times_contributed = App.localGet(Txn.sender(),local_no_times_contributed)
+        exchangeRate_supply=ScratchVar()
+        
+        init = App.globalGet(global_init)
         return Seq(
             #basic sanity checks
             defaultTransactionChecks(Int(0)),
-            # program.check_self(
-            #     group_size=Int(1), #ensure 1 transaction
-            #     group_index=Int(0),
-            # ),
+            program.check_self(
+                group_size=Int(1), #ensure 1 transaction
+                group_index=Int(0),
+            ),
             program.check_rekey_zero(1),
             Assert(
                 And(
                     #ensure the transaction sender is the data_creator , i.e. the creator of the smart contract
                     Txn.sender() == Global.creator_address(),
-                    #ensure there is less than 50 drt counter
-                    App.globalGet(global_drt_counter) < Int(50),
+
                     #ensure there is atleast 2 arguments
                     Txn.application_args.length() == Int(7), # instruction, name, amount, url of binary, hash of binary, note, exchange price
-                    #ensure the creator has contributed, i.e. there is data to create a drt from
-                    creator_times_contributed >= Int(1),
+
+                    
+                    init != Int(0),
                 )
             ),
             #create drt and record asset id
             #name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, binHash: Expr, note: Expr
             asset_id.store(inner_asset_create_txn(Txn.application_args[1],DRT_UNIT_NAME ,Txn.application_args[2], Txn.application_args[3] ,Txn.application_args[4], Txn.application_args[5])),
             #store DRT price in contract alongside asset id in globals
-            exchange_rate.store(Btoi(Txn.application_args[6])),
-            App.globalPut(itoa(asset_id.load()),exchange_rate.load()),
+            exchangeRate_supply.store(Concat(Txn.application_args[6],Txn.application_args[2])),
             #incremement counter
             App.globalPut(global_drt_counter, App.globalGet(global_drt_counter) + Int(1)),
-            Approve(),
+            
+            App.globalPut(itoa(asset_id.load()), exchangeRate_supply.load()),
+            
+            Approve()
         )
 ```
 ### 3.2.3 Redeeem Append DRT Method
-This method triggers the `redeem_append_drt` subroutine when the argument "add_data_contributor" is added to the second transaction in a group transaction sent from the enclaves account. 
+To redeem an Append DRT involves a two step process. The first part of the process is to trigger the `redeem_append_drt` subroutine when the argument "add_data_contributor" is added to the second transaction in a group transaction sent from the enclaves account. 
 The purpose of this method is instruct the smart contract to add a data contributor. To be added as a data contributor, a user must purchase the Append DRT and redeem it. To redeem the Append DRT means to transfer the Append DRT asset back to the smart contracts account. 
-Before a user can begin to redeem the Append DRT and be added as a data contributor the user is to currently ownn an Append DRT purchased from the same smart contract.
+Before a user can begin to redeem the Append DRT and be added as a data contributor the user is to currently own an Append DRT purchased from the same smart contract.
 
 For this function to successfully add a data contributor, a group transaction is created. The group transaction consists of:
 1. Txn 1: an asset transfer transaction of the Append DRT asset from the contributors account to the smart contracts account
@@ -560,11 +596,11 @@ Upon successfully approving the above checks, the following happens:
             #store smart contract ID in asset URL field
             #name: Expr, unit_name: Expr, amount: Expr, asset_url: Expr, binHash: Expr, note: Expr
             contrib_id.store(inner_asset_create_txn(Bytes("Contributor"),Bytes("CONTRIB") ,Bytes("1"),itoa(Global.current_application_id()), DEFAULT_HASH, DEFAULT_NOTE)), #use scratch variable to store asset id of contributor token
-            
+         
             # store newly created asset ID, address, variables in global variables
             App.globalPut(global_new_contributor, contrib_id.load()),
             App.globalPut(global_new_contributor_address,Txn.accounts[1]),
-            App.globalPut(global_new_contributor_variables, Concat(Itob(App.globalGet(global_drt_payment_row_average)),Itob(Btoi(Txn.application_args[1])))),
+            App.globalPut(global_new_contributor_variables, Concat(Itob(App.globalGet(global_drt_payment_row_average)),Itob(Btoi(Txn.application_args[1])),Txn.accounts[1] )),
 
             #update global hash 
             App.globalPut(global_data_package_hash, new_hash),
@@ -576,31 +612,32 @@ Upon successfully approving the above checks, the following happens:
 ```
 
 ### 3.2.4 Update DRT Price Method
-This method is triggers the `update_drt_price` subroutine when smart contract creator adds the "update_drt_price" instruction to the first argument of the application call.  
+This metho triggers the `update_drt_price` subroutine when smart contract creator adds the "update_drt_price" instruction to the first argument of the application call.
 Note: 3000000 microAlgos == 3 Algos. 
 
 The function performs a serious of checks to ensure a DRT exchange price is correctly updated:
 * default transaction checks
 * ensures that the only the smart contract creator can call this function
-* the DRT exists by looking up the DRT asset ID in the global variables. 
+* the DRT exists by looking up the the unique reference of the DRT asset ID concatenated with the smart contracts address in the smart contracts box storage. 
+* Ensures that the new price is above the minimum price of 1 Algo (=1000000 microAlgos).
 
 Following this, the function updates the price of the specified DRT.
 
-
-The DRT is stored in the global variables with the following format:
+The DRT is stored in the box storage with the following format:
 ```json
 {
- "<Asset_ID>":"3000000"
+ "<Asset_ID+SmartContractAddress>":"3000000,Total_Supply"
 }
 ``` 
 
 ```python
 @Subroutine(TealType.none)
     def update_drt_price():
-        drt_exist = App.globalGetEx(Int(0), itoa(Txn.assets[0])) #Int(0) represnets the smart contract address
         btoi_rate = Btoi(Txn.application_args[1])
+        drt_box_name = Concat(Itob(Txn.assets[0]),Global.current_application_address())
+        
+        init = App.globalGet(global_init)
         return Seq(
-            drt_exist,
             #basic sanity checks
             defaultTransactionChecks(Int(0)),
             program.check_self(
@@ -612,12 +649,13 @@ The DRT is stored in the global variables with the following format:
                 And(
                     #ensure the transaction sender is the nautilus wallet address
                     Txn.sender() == Global.creator_address(),
-                    #ensure that this drt exists
-                    drt_exist.hasValue(),
+                    #ensure price is at least 1 Algo = 1000000 micro algos
+                    btoi_rate >= Int(1000000),
+                    init != Int(0),
                 )
             ),
-            #update data package to new hash
-            App.globalPut(itoa(Txn.assets[0]),btoi_rate),
+            #change current exchange rate 
+            App.box_replace(drt_box_name, Int(0), Itob(btoi_rate)),
 
             Approve(),
         )
@@ -626,14 +664,14 @@ The DRT is stored in the global variables with the following format:
 This method is triggers the `buy_drt` subroutine when smart contract creator adds the "buy_drt" instruction to the first argument of the application call.  
 This method requires the buyer of the DRT to have opted into the asset they want to purchase.
 Calling this method makes use of [atomic transfers](https://developer.algorand.org/docs/get-details/atomic_transfers/#:~:text=On%20Algorand%2C%20atomic%20transfers%20are,are%20implemented%20on%20other%20blockchains.) in algorand through a single group transaction containing the following 2 transactions:
-1. The first one is a NoOp application call with 3 arguments: the “buy_drt” argument, the amount of the DRT to buy, and the asset id of the DRT.
+1. The first one is a NoOp application call with 5 arguments: the “buy_drt” argument, the amount of the DRT to buy, and the asset id of the DRT, the box storage key of the DRT, and the new box storage key for the future owner of the DRT.
 2. The second transaction is a payment (that pays the full price of the DRT). The receiver is the contract itself.
 
 The function performs a serious of checks to ensure a DRT is correctly bought:
 * default transaction checks for both transactions
 * check there are two transactions in a single group transaction
 * checks the second transaction is a payment transaction
-* ensures that the DRT exists by looking up the DRT asset ID in the global variables
+* ensures that the DRT exists by looking up the box storage Key of the DRT
 * checks the correct amount is paid by multiplying the exchange rate by the amount of DRTs bought
 * checks the payment transaction receiver is the smart contract
 * check the user has opted into the DRT they want to purchase
@@ -641,24 +679,44 @@ The function performs a serious of checks to ensure a DRT is correctly bought:
 * check that the sender of the first transaction is the same sender of the second transaction
 
 Following this, the function computes the new global `global_drt_payment_row_average` and stores it. It also updates the current value of fees stored in the global variable `global_total_fees`. 
-Finally, the `inner_asset_transfer_txn` function is triggered to transfer the purchased DRT(s) to the transaction sender.
-
+The `inner_asset_transfer_txn` function is triggered to transfer the purchased DRT(s) to the transaction sender.
+The smart contract then decreases the supply of the DRTs registered under the ownership of the smart contract by the amount of DRTs bought. Finally the smart contract registers the ownership of the newly purchased DRT in the box storage along with how many DRTs were bought. The box storage schema for DRTs looks as follows: 
+```json
+{
+ "<Asset_ID+SmartContractAddress>":"ExchangeRate,Total_Supply",
+ "<Asset_ID+NewOwnerAddress>":"Total_Supply"
+}
+``` 
+  
 ```python
 @Subroutine(TealType.none)
     def buy_drt():
         assetToBuy = Gtxn[0].assets[0]
         paymentAmount = Gtxn[1].amount()
-        assetExchangeRate = App.globalGet(itoa(assetToBuy))
-        drt_exist = App.globalGetEx(Int(0), itoa(assetToBuy))
+
         buyerOptIn = AssetHolding.balance(Gtxn[0].sender(), assetToBuy)
-        assetSupply = AssetHolding.balance(Global.current_application_address(), assetToBuy)
         g_n = compute_global_drt_payment_row_average(App.globalGet(global_drt_payment_row_average), App.globalGet(global_dataset_total_rows) , paymentAmount)
+        
+        drt_box_name = Concat(Itob(assetToBuy),Global.current_application_address())
+        supply = ScratchVar()
+        exchange_rate = ScratchVar()
+        new_supply = ScratchVar()
+        
+        #new owner box details
+        new_owner_box_name = Concat(Itob(assetToBuy),Gtxn[0].sender())
+        new_owner_box_variables = ScratchVar()
+        
+        init = App.globalGet(global_init)
         return Seq(
+            #gather box variables
+            box_contents := App.box_get(drt_box_name), 
+            exchange_rate.store(ExtractUint64(box_contents.value(),Int(0))),
+            supply.store(ExtractUint64(box_contents.value(),Int(8))),
+
             defaultTransactionChecks(Int(0)),  # Perform default transaction checks
             defaultTransactionChecks(Int(1)), # Perform default transaction checks
-            drt_exist,
             buyerOptIn,
-            assetSupply,
+    
             #basic sanity checks
             program.check_self(
                 group_size=Int(2), #ensure 2 transaction
@@ -668,19 +726,30 @@ Finally, the `inner_asset_transfer_txn` function is triggered to transfer the pu
             Assert(
                 And(
                     Gtxn[1].type_enum() == TxnType.Payment,
-                    drt_exist.hasValue(), # Check drt exists
-                    paymentAmount == (assetExchangeRate*Btoi(Gtxn[0].application_args[1])), # Check amount to be paid is correct (exchange rate * how many)
+                    box_contents.hasValue(), # Check drt exists
+                    paymentAmount == (exchange_rate.load()*Btoi(Gtxn[0].application_args[1])), # Check amount to be paid is correct (exchange rate * how many)
                     Global.current_application_address() == Gtxn[1].receiver(), # check the reciever of the payment (2nd transaction) is the app
                     buyerOptIn.hasValue(), #ensure the user has opted in to asset
-                    assetSupply.value() >= Btoi(Gtxn[0].application_args[1]), #ensure there is enough supply
+                    supply.load() >= Btoi(Gtxn[0].application_args[1]), #ensure there is enough supply
                     Gtxn[0].application_args.length() == Int(2),   #ensure there is atleast 2 arguments
                     Gtxn[0].sender() == Gtxn[1].sender(),
-                    #g_n > Int(0), #g_n greater than 0
+ 
+                    init == Int(1),
                 )
             ),
             #store it 
             App.globalPut(global_drt_payment_row_average, g_n),
             App.globalPut(global_total_fees, (paymentAmount + App.globalGet(global_total_fees))),
+            
+            #change current supply of previous owner
+            new_supply.store(supply.load() - Btoi(Gtxn[0].application_args[1])),
+            #update existing supply of previous owner
+            App.box_replace(drt_box_name, Int(8), Itob(new_supply.load())),                
+                             
+            #then register new ownership in box storage, only supply is stored
+            new_owner_box_variables.store(Btoi(Gtxn[0].application_args[1])),
+            App.box_put(new_owner_box_name, Itob(new_owner_box_variables.load())),
+            
              # if the above checks out, transfer asset
             inner_asset_transfer_txn(assetToBuy, Btoi(Gtxn[0].application_args[1]), Gtxn[0].sender()),
             
@@ -827,7 +896,10 @@ Following this, the function triggers the `inner_asset_create_txn` function to c
             # store newly created asset ID, address, variables in global variables
             App.globalPut(global_new_contributor, contrib_id.load()),
             App.globalPut(global_new_contributor_address,Txn.accounts[1]),
-            App.globalPut(global_new_contributor_variables, Concat(Itob(App.globalGet(global_drt_payment_row_average)),Itob(Btoi(Txn.application_args[1])))),
+           
+           #test and register added account as owner
+            App.globalPut(global_new_contributor_variables, Concat(Itob(App.globalGet(global_drt_payment_row_average)),Itob(Btoi(Txn.application_args[1])), added_account)),
+
            
             #update global hash 
             App.globalPut(global_data_package_hash, new_hash),
@@ -838,5 +910,61 @@ Following this, the function triggers the `inner_asset_create_txn` function to c
             Approve(),
         )
 ```
+### 3.2.8 Claim Fees Method
+This method is triggers the `claim_royalty_contributor` subroutine when a smart contract creator adds the "claim_royalty_contributor" instruction to the first argument of the application call.  
+This method requires that a user has been successfully added as a data contributor. The contributor asset ID is added in the foreign-assets array of the application call arguments.
 
+The function performs a serious of checks to ensure the correct royalty fees are paid to the correct data contributor.
+* default transaction checks for both transactions
+* ensures that the provided asset ID is the same asset ID stored in box storage.
+* check the application caller owns the data contributor token
+* checks the correct length of the application call arguments
+* computes the royalty fee and checks that it is greater than zero
+* checks the computed royalty fee is less than the current total fees recorded in the global `global_total_fees` variable
+
+Following this, the function triggers the `inner_sendpayment` function to send payment from the smart contract to the royalty fee receiver. The variables `local_g_drt_payment_row_average` of the contributor token are reset to the current value of the global `global_drt_payment_row_average` and the global `global_total_fees` is updated by subtracting the royalty fee payment amount. 
+
+```python
+ @Subroutine(TealType.none)
+    def claim_royalty_contributor(account: Expr, asset_id: Expr):
+        accountAssetBalance = AssetHolding.balance(account, asset_id)
+        royalty_fee = compute_royalty_box(asset_id)
+        fees_change = ScratchVar()
+        
+        init = App.globalGet(global_init)
+        return Seq(
+            accountAssetBalance,
+            #basic santiy checks
+            defaultTransactionChecks(Int(0)),
+            program.check_self(
+                group_size=Int(1), #ensure 1 transaction
+                group_index=Int(0),
+            ),
+            program.check_rekey_zero(1),
+            Assert(
+                And(
+                    #check that the recevier of the token has opted in and has a balance of 1 contributor token
+                    accountAssetBalance.hasValue(),
+                    accountAssetBalance.value() == Int(1),
+                    #ensure the correct amount of arguments
+                    Txn.application_args.length() == Int(1), 
+                    #ensure royalty fee is greater than zero
+                    royalty_fee > Int(0),
+                    #ensure royalty fee is less than or equal to the total
+                    App.globalGet(global_total_fees) >= royalty_fee,
+                    
+                    init != Int(0),
+                )
+            ),
+            fees_change.store(royalty_fee),
+            #transfer the amount
+            inner_sendPayment(Txn.sender(), royalty_fee),
+            #reset the box variables for contributor token ( as if the user has just conrtibuted )
+            App.box_replace(itoa(asset_id), Int(0), Itob(App.globalGet(global_drt_payment_row_average))),
+            #minus fee payout from total fees collected
+            App.globalPut(global_total_fees, (App.globalGet(global_total_fees) - fees_change.load())),
+    
+            Approve(),
+        ) 
+```
 
